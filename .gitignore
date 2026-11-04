@@ -1,0 +1,11 @@
+.DS_Store
+*.rtfd/
+*.rtf
+*.vtt
+.env
+.env.*
+.venv/
+__pycache__/
+*.py[cod]
+node_modules/
+tmp/
