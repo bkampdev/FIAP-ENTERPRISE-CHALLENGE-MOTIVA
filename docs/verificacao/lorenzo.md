@@ -1,150 +1,122 @@
 # Verificação Independente — Frente Lorenzo Mendes Rocha (#2, #7, #12)
 
 > **Escopo e natureza do documento:** Esta é uma entrega complementar de **verificação técnica independente e reproduzível** vinculada às issues [#2](https://github.com/bkampdev/FIAP-ENTERPRISE-CHALLENGE-MOTIVA/issues/2), [#7](https://github.com/bkampdev/FIAP-ENTERPRISE-CHALLENGE-MOTIVA/issues/7) e [#12](https://github.com/bkampdev/FIAP-ENTERPRISE-CHALLENGE-MOTIVA/issues/12) da Sprint 1 (documental) do Enterprise Challenge 2026 — Motiva + FIAP.
-> Este documento **não substitui** os arquivos de produção da frente (`docs/pesquisa/equipamentos.md`, `docs/pesquisa/diagnostico.md` e `docs/revisao-fontes.md`) e **não equivale à revisão pessoal humana do aluno**.
+> Este documento **não substitui** os arquivos de produção da frente (`docs/pesquisa/equipamentos.md`, `docs/pesquisa/diagnostico.md` e `docs/pesquisa/fontes.md`) e **não equivale à revisão pessoal humana do aluno**.
 
 ---
 
-## 1. Objetivo e critérios desafiados
+## 1. Objetivo e alinhamento de contrato
 
-A verificação independente foca em quatro pontos críticos exigidos pelo enunciado e pelas issues #2, #7 e #12:
+A verificação independente testa quatro eixos das issues #2, #7 e #12 contra o contrato compartilhado da equipe (`diagnostico-v1`):
 
-1. **Lastro primário de equipamentos (#2):** conferir se cada modo de falha, sinal observável e impacto operacional dos ativos rodoviários (PMV, CFTV, SAT e Estação Meteorológica/SCA) está apoiado em normas técnicas oficiais ou documentação primária verificável, separando falha interna, falta de alimentação, perda de comunicação e evento externo.
-2. **Regras de diagnóstico, fronteiras e dados insuficientes (#7):** testar cenários de limite inclusivo/exclusivo, telemetria ausente, telemetria expirada (TTL), códigos sentinela de erro de sensor e entradas fora de domínio, comprovando que **ausência de alarmes ou de telemetria nunca equivale a ativo saudável**.
-3. **Combate à falácia da contagem de alarmes e desacoplamento (#7 ↔ #5/#11):** verificar explicitamente casos adversariais — muitos alarmes de baixa severidade sem degradação crítica versus 0–1 alarme com falha crítica/silenciosa — e garantir que `condicao` (diagnóstico) permaneça separada de `criticidade` e `prioridade` (issue #11).
-4. **Auditoria de fontes e coerência entre frentes (#12):** estabelecer protocolo objetivo de checagem de links, diferenciação entre fato/hipótese/simulação e alinhamento de vocabulário entre cadastro (#4/#6), índice (#5), diagnóstico (#7), priorização (#11), arquitetura (#9) e painel (#10).
+1. **Lastro primário de equipamentos (#2):** conferir se funções, modos de falha, sinais observáveis e impactos de **CFTV**, **PMV fixo** e **SAT** (recorte contratado da Sprint 1) estão amparados em fontes primárias verificáveis, distinguindo falha interna, alimentação, comunicação e evento externo.
+2. **Regras de diagnóstico, fórmula de `H`, precedência e fronteiras (#7):** verificar de forma reproduzível a fórmula `H = 100 − (0,6 × (100 × indisponibilidade_min/60) + 0,4 × (100 × verificacoes_falhas/verificacoes_validas))`, cortes **`H >= 80` (normal)**, **`50 <= H < 80` (atenção)** e **`0 <= H < 50` (crítica)**, janela de **60 min** (`0..3600 s` inclusive, 10/10 verificações válidas) e a precedência estrita:
+   - **Passo 1:** `FALHA_FUNCIONAL_CONFIRMADA` atual (idade ≤ 60 min, conhecida na avaliação e sem restabelecimento posterior) → **`critica`**, mesmo com `H` nulo (convivendo com o rótulo `dados_insuficientes`, caso `SAT-INSP-1000`) ou com `H >= 50` (caso PMV online com mensagem incorreta).
+   - **Passo 2:** sem Passo 1 e sem janela elegível → **`indeterminada`** (`dados_insuficientes`, `H` nulo, caso `PMV-TEL-1100`).
+   - **Passos 3–5:** faixas de `H` comparadas antes de arredondar (`< 50`, `[50, 80)`, `[80, 100]`).
+3. **Combate a falsos positivos e desacoplamento (#7 ↔ #5/#11):** comprovar que contagem isolada de alarmes não gera risco/criticidade, que contagem `0` em trecho vazio de SAT não constitui prova isolada de defeito físico, que `101` veículos em SAT é uma contagem válida (sem filtro global de sentinelas ambientais) e que `criticidade` não altera `condicao` em #7.
+4. **Auditoria de fontes e coerência entre frentes (#12):** conferir diretamente os CSVs de Davi (`dados/ativos_simulados.csv` e `dados/historico_simulado.csv`), os rascunhos de Lorenzo-Codex (`equipamentos.md`, `diagnostico.md`) e as URLs/vínculos da PR #21 de Gabriel-Codex (`manutencao.md`, `painel-ia.md`).
 
 ---
 
 ## 2. Pesquisa complementar e conferência de fontes primárias (#2 e #12)
 
-Todas as URLs abaixo foram consultadas e verificadas com resposta **HTTP 200** em **01/12/2026** (exceto a página da ISO, que retornou HTTP 403 para cliente automatizado e é registrada com essa limitação explícita). Nenhum dado operacional privado da Motiva foi utilizado ou presumido.
+Todas as URLs abaixo foram verificadas com resposta **HTTP 200** em **01/12/2026**. Nenhum dado operacional privado da Motiva foi utilizado ou presumido.
 
-### 2.1 Matriz de verificação técnica por tipo de ativo rodoviário
+### 2.1 Matriz de verificação técnica dos três ativos contratados (CFTV, PMV, SAT)
 
-| Ativo rodoviário | Norma / Fonte primária verificada | Falha interna vs. energia/comunicação/externa | Sinais observáveis verificáveis em norma | Impacto operacional | Limite da telemetria |
-|---|---|---|---|---|---|
-| **PMV** (Painel de Mensagens Variáveis / DMS) | **NTCIP 1203** (*Object Definitions for Dynamic Message Signs*, AASHTO/ITE/NEMA) | **Interna:** falha de diodo/pixel LED (`stuck on`, `stuck off`, erro de cor/elétrico, falha parcial de cluster). **Energia/Comm:** perda de alimentação do gabinete ou falha de polling SNMP. **Externa:** ofuscamento solar, dano físico. | `pixelFailureTable` (coordenadas X/Y e bitmask `pixelFailureStatus`), teste ativo (`pixelTest`) e monitoramento em segundo plano (`messageDisplay`) sem interromper a mensagem ativa. | Mensagem ilegível ou incorreta em trecho crítico; redução da eficácia de alertas de acidente, obras ou congestionamento. | Contagem de pixels com defeito isolada não mede automaticamente legibilidade sem saber agrupamento (cluster) e criticidade da mensagem. |
-| **CFTV** (Câmera de monitoramento / CCTV) | **NTCIP 1205** (*CCTV Camera Control*) + **NTCIP 1201** (*Global Object Definitions*) | **Interna:** falha de atuador PTZ/lente/foco/íris, aquecimento interno ou fonte. **Energia/Comm:** queda de PoE/alimentação, perda de enlace/vídeo. **Externa:** obstrução óptica, neblina, chuva intensa, vibração de poste. | NTCIP 1205 padroniza controle (`cctvPosition`, `cctvPreset`, `cctvLens`); saúde básica depende de objetos globais (NTCIP 1201). Métricas finas (temperatura interna, fonte/PoE, tampa) dependem de MIB específica do fabricante. | Perda de visibilidade do CCO sobre incidentes, atraso na detecção visual e na confirmação de ocorrências em campo. | **Achado de verificação:** não afirmar que NTCIP 1205 sozinho entrega temperatura interna ou tensão PoE — isso exige extensão/MIB do fabricante ou módulo dedicado. |
-| **SAT** (Sistema de Análise de Tráfego — laço indutivo / radar) | **FHWA Traffic Detector Handbook** (3ª ed., Vol. I `FHWA-HRT-06-108` e Vol. II `FHWA-HRT-06-139`) | **Laço indutivo:** circuito aberto (fio rompido no pavimento), curto à terra (umidade/isolamento < 50–100 MΩ), deriva de indutância fora da janela (20–150 μH), diafonia (*crosstalk*). **Radar:** desalinhamento mecânico (vento/impacto), obstrução no radome, reflexão multipercurso (*clutter*), surto elétrico/comm. | Diagnóstico digital de amplificador de laço (*Open Loop*, *Short Loop*, *Loop Fail Output*), medição de resistência de isolamento (Megger) e indutância; em radar, razão sinal-ruído, piso de ruído e consistência de fluxo (volume zerado/congelado). | Perda de contagem volumétrica, velocidade e classificação veicular; degradação da detecção de congestionamento e incidentes. | Volume zerado pode ser ausência de tráfego real (madrugada) ou sensor travado/obstruído; exige cruzamento temporal e checagem de status. |
-| **SCA / RWIS** (Estação Meteorológica Rodoviária / ESS) | **NTCIP 1204** (*Environmental Sensor Station Interface Protocol*) + **FHWA RWIS/ESS** | **Interna:** erro elétrico (`shortCircuit`), cabo cortado (`cutCable`), sem resposta (`noResponse`). **Externa:** lente suja/obstruída (`dirtyLens`) em sensor óptico de pista, intempéries extremas. | `essPavementSensorError` e `essSubSurfaceSensorError` (enumeração: `other`, `none`, `noResponse`, `cutCable`, `shortCircuit`, `dirtyLens`) + **valores sentinela fora de faixa** (`1001` para erro de temperatura, `101` para erro de umidade em %). | Perda de visibilidade sobre pista molhada/escorregadia, neblina ou vento forte; risco de decisão tardia em alertas climáticos. | **Achado crítico:** se o pipeline não filtrar sentinelas NTCIP 1204 (`1001` ou `101`), médias e índices de saúde sofrem distorção silenciosa ou geram falso diagnóstico. |
+| Ativo (recorte Sprint 1) | Fonte primária verificada | Falha interna vs. energia/comunicação/externa | Sinais observáveis e confirmação | Limite normativo verificado |
+|---|---|---|---|---|
+| **CFTV** | **ANTT PER Nova 364**, vol. 1, §3.4.2.4; **NTCIP 1205** (*CCTV Camera Control*); **FHWA** (*Guidelines for TMS Maintenance*, apêndice B) | **Interna:** foco, lente, atuador PTZ, aquecimento/fonte. **Energia/Comm:** queda de alimentação/PoE ou enlace. **Externa:** sujeira, chuva/neblina, cena estática real. | Idade do último quadro útil, nitidez, interrupções, teste visual local vs. CCO e teste PTZ quando aplicável. | **NTCIP 1205** padroniza apenas controle de câmera (pan/tilt/zoom/lente); **não garante** vídeo útil nem entrega universalmente telemetria interna (temperatura/PoE dependem de MIB do fabricante). |
+| **PMV fixo** | **ANTT PER Nova 364**, vol. 1, §3.4.2.5; **NTCIP 1203 v03.05**, §3.5.3.1.3.3 (*Pixel Error Status / PixelTest*); **FHWA** (*Guidelines for TMS Maintenance*) | **Interna:** LED/pixel apagado ou travado, erro de controlador/exibição, mensagem divergente da comandada. **Energia/Comm:** queda de alimentação ou enlace remoto. **Externa:** ofuscamento/dano físico. | Legibilidade de caracteres, linhas/colunas e conferência entre mensagem comandada e efetivamente exibida. | Em **NTCIP 1203 v03.05 §3.5.3.1.3.3**, o diagnóstico de pixels depende do recurso `PixelTest` implementado; conexão online/SNMP confirma apenas o enlace, não a correção da mensagem exibida. |
+| **SAT** (laço indutivo / radar) | **ANTT PER Nova 364**, vol. 1, §3.4.2.2; **FHWA Traffic Detector Handbook** (3ª ed., Vol. I `FHWA-HRT-06-108` e Vol. II `FHWA-HRT-06-139`, cap. 6) | **Laço:** circuito aberto (fio rompido), curto à terra (umidade/isolamento), deriva de indutância, diafonia. **Radar:** desalinhamento, obstrução no radome, *clutter*. **Comm:** falha de transmissão com coleta local intacta. | Contagem por faixa/intervalo, presença fixa, teste de passagem conhecida observada sem registro no coletor e inspeção técnica (Megger/indutância). | Volume zero em um intervalo pode ser **tráfego realmente vazio** (ex.: madrugada), exigindo passagem de teste ou cruzamento independente para confirmar falha. |
 
-### 2.2 Contexto regulatório e arquitetural verificado
+> **Nota complementar sobre Estações Meteorológicas (SCA/RWIS — fora do recorte mínimo da Sprint 1):** A norma **NTCIP 1204 v04.26** define valores sentinela por objeto e unidade específicos (ex.: `1001` em temperatura e `101` em umidade, §§5.11.3.9 e 5.8.1). Esse tratamento **não deve ser aplicado como filtro global** na regra principal do CMA: no recorte CFTV/PMV/SAT, um valor `101` em contagem veicular de SAT é perfeitamente válido.
 
-- **ANTT — Programa de Exploração da Rodovia (PER):** No marco regulatório brasileiro de concessões rodoviárias federais (`gov.br/antt`), equipamentos ITS como PMV, CFTV, SAT e Callbox/telessuporte integram os sistemas de gestão de tráfego e atendimento ao usuário, sujeitos a requisitos de disponibilidade e prazos de restabelecimento definidos em cada contrato de concessão. **Limite:** contratos específicos da Motiva não são públicos neste repositório; portanto, metas percentuais exatas ou SLAs contratuais da Motiva não devem ser inventados.
-- **ISO 13374-1 (OSA-CBM):** Divide o monitoramento baseado em condição em seis blocos sequenciais: Aquisição de Dados (DA) → Manipulação de Dados (DM) → Detecção de Estado (SD) → Avaliação de Saúde/Diagnóstico (HA) → Prognóstico (PA) → Geração de Recomendações (AG). Essa separação normativa sustenta diretamente o contrato do grupo: **#4/#6** cobrem DA/DM, **#5** cobre o indicador numérico de condição, **#7** cobre SD/HA (classificação `normal`/`atencao`/`critica`/`dados_insuficientes`), **#8** apoia PA (tendência) e **#11** cobre AG (priorização combinando condição, risco e criticidade).
-
-### 2.3 Registro de fontes primárias verificadas
+### 2.2 Registro de fontes primárias verificadas
 
 | # | Título | Instituição / Autor | URL | Consulta e status | Afirmação sustentada |
 |---|---|---|---|---|---|
-| 1 | *Dynamic Message Signs (NTCIP 1203)* | NTCIP Joint Committee (AASHTO/ITE/NEMA) | https://www.ntcip.org/dynamic-message-signs/ | 01/12/2026 (HTTP 200) | Escopo da norma NTCIP 1203 para monitoramento de falhas de pixel e status de PMV/DMS. |
-| 2 | *Environmental Sensor Station (NTCIP 1204)* | NTCIP Joint Committee (AASHTO/ITE/NEMA) | https://www.ntcip.org/environmental-sensor-station/ | 01/12/2026 (HTTP 200) | Escopo da norma NTCIP 1204 para estações meteorológicas rodoviárias (ESS/RWIS), códigos de erro de sensor e sentinelas. |
-| 3 | *Closed Circuit Television (NTCIP 1205)* | NTCIP Joint Committee (AASHTO/ITE/NEMA) | https://www.ntcip.org/closed-circuit-television/ | 01/12/2026 (HTTP 200) | Escopo de controle PTZ/lente da NTCIP 1205 e dependência de objetos globais/MIBs específicas para telemetria interna. |
-| 4 | *NTCIP Document Numbers and Status* | NTCIP Joint Committee | https://www.ntcip.org/document-numbers-and-status/ | 01/12/2026 (HTTP 200) | Conferência de numeração e versões vigentes das normas NTCIP 1203, 1204 e 1205. |
-| 5 | *Traffic Detector Handbook: Third Edition — Volume I (FHWA-HRT-06-108)* | FHWA (Klein, Mills, Gibson, 2006) | https://www.fhwa.dot.gov/publications/research/operations/its/06108/ | 01/12/2026 (HTTP 200) | Tecnologias de detecção de tráfego (laços indutivos e radares micro-ondas) e fatores operacionais/de falha. |
-| 6 | *Traffic Detector Handbook: Third Edition — Volume II (FHWA-HRT-06-139)* | FHWA (Klein, Mills, Gibson, 2006) | https://www.fhwa.dot.gov/publications/research/operations/its/06139/ | 01/12/2026 (HTTP 200) | Modos de falha, testes de isolamento/indutância e manutenção de detectores de tráfego em rodovias. |
-| 7 | *Road Weather Information Systems (RWIS) / Environmental Sensor Stations (ESS)* | FHWA Office of Operations | https://ops.fhwa.dot.gov/weather/weather_events/rwis_ess.htm | 01/12/2026 (HTTP 200) | Papel operacional das estações meteorológicas rodoviárias e impacto da indisponibilidade em eventos climáticos. |
-| 8 | *Rodovias — Concessões e Fiscalização* | ANTT (Gov.br) | https://www.gov.br/antt/pt-br/assuntos/rodovias | 01/12/2026 (HTTP 200) | Enquadramento regulatório de ativos ITS (PMV, CFTV, SAT, Callbox) no Programa de Exploração da Rodovia (PER). |
-| 9 | *ISO 13374-1:2003 — Condition monitoring and diagnostics of machines — Part 1: General guidelines* | ISO/TC 108 | https://www.iso.org/standard/21832.html | 01/12/2026 (HTTP 403 via curl; referência catalográfica verificada) | Arquitetura em seis blocos funcionais (DA → DM → SD → HA → PA → AG) que fundamenta a separação entre diagnóstico e priorização. |
+| 1 | *Programa de Exploração da Rodovia (PER) — Nova 364, vol. 1, §§3.4.2.2, 3.4.2.4 e 3.4.2.5* | ANTT (Gov.br) | https://www.gov.br/antt/pt-br/assuntos/rodovias/concessionarias/lista-de-concessoes/nova-364/documentos-de-gestao/contrato-e-anexos/anexos-do-contrato/per-vl-1.pdf/@@download/file | 01/12/2026 (HTTP 200) | Exemplo contratual público brasileiro das funções de SAT (§3.4.2.2), CFTV (§3.4.2.4) e PMV (§3.4.2.5). |
+| 2 | *Dynamic Message Signs (NTCIP 1203 v03.05, §3.5.3.1.3.3)* | NTCIP Joint Committee (AASHTO/ITE/NEMA) | https://www.ntcip.org/dynamic-message-signs/ | 01/12/2026 (HTTP 200) | Escopo de monitoramento de PMV/DMS e dependência do recurso `PixelTest` para detecção de falhas de pixel. |
+| 3 | *Closed Circuit Television (NTCIP 1205)* | NTCIP Joint Committee (AASHTO/ITE/NEMA) | https://www.ntcip.org/closed-circuit-television/ | 01/12/2026 (HTTP 200) | Escopo restrito a controle PTZ/lente de CFTV, sem garantia de vídeo útil ou telemetria interna universal. |
+| 4 | *Environmental Sensor Station (NTCIP 1204 v04.26)* | NTCIP Joint Committee (AASHTO/ITE/NEMA) | https://www.ntcip.org/environmental-sensor-station/ | 01/12/2026 (HTTP 200) | Referência complementar para ESS/SCA (sentinelas `1001`/`101` por objeto/unidade, não aplicáveis globalmente a SAT/PMV/CFTV). |
+| 5 | *Traffic Detector Handbook: Third Edition — Volume I (FHWA-HRT-06-108)* | FHWA (Klein, Mills, Gibson, 2006) | https://www.fhwa.dot.gov/publications/research/operations/its/06108/ | 01/12/2026 (HTTP 200) | Tecnologias de detecção de tráfego (laços indutivos e radares) e fatores operacionais. |
+| 6 | *Traffic Detector Handbook: Third Edition — Volume II (FHWA-HRT-06-139)* | FHWA (Klein, Mills, Gibson, 2006) | https://www.fhwa.dot.gov/publications/research/operations/its/06139/ | 01/12/2026 (HTTP 200) | Modos de falha, testes de isolamento/indutância e manutenção de detectores de tráfego. |
+| 7 | *Guidelines for Transportation Management Systems Maintenance Concept and Plans (FHWA-OP-04-011)* | FHWA (Vick & Sumner, 2002) | https://tmcpfs.ops.fhwa.dot.gov/cfprojects/uploaded_files/Guidelines%20for%20TMS%20Maintenance.pdf | 01/12/2026 (HTTP 200) | Relação entre manutenção e funções do CCO, com exemplos de inspeção de CFTV e PMV (apêndice B). |
+| 8 | *Operations & Maintenance Best Practices (Release 3.0, §§5.2–5.4)* | DOE / FEMP (2010) | https://www.energy.gov/sites/default/files/2020/04/f74/omguide_complete_w-eo-disclaimer.pdf | 01/12/2026 (HTTP 200) | Verificada na auditoria da PR #21 (`manutencao.md`): comparação entre corretiva, preventiva e preditiva. |
+| 9 | *e-Handbook of Statistical Methods (§4.1.4.1)* | NIST / SEMATECH | https://www.itl.nist.gov/div898/handbook/pmd/section1/pmd141.htm | 01/12/2026 (HTTP 200) | Verificada na auditoria da PR #21: ajuste linear simples e limites frente a extrapolação/outliers. |
+| 10 | *Understanding Success Criterion 1.4.1: Use of Color (WCAG 2.2)* | W3C | https://www.w3.org/WAI/WCAG22/Understanding/use-of-color.html | 01/12/2026 (HTTP 200) | Verificada na auditoria da PR #21 (`painel-ia.md`): rótulos e símbolos além da cor. |
+| 11 | *Artificial Intelligence Risk Management Framework (AI RMF 1.0)* | NIST (2023) | https://doi.org/10.6028/NIST.AI.100-1 | 01/12/2026 (HTTP 200) | Verificada na auditoria da PR #21 (`painel-ia.md`): transparência, supervisão humana e limites de IA. |
 
 ---
 
-## 3. Verificação independente das regras de diagnóstico e cenários de limite (#7)
+## 3. Verificação reproduzível de `diagnostico-v1` e dos CSVs de Davi (#7 e #6)
 
-Para testar rigorosamente os requisitos da issue #7 sem aguardar o código final de produção, foi desenvolvido o verificador determinístico em biblioteca padrão Python: [`scripts/verificacao/lorenzo/verificar_diagnostico.py`](../../scripts/verificacao/lorenzo/verificar_diagnostico.py).
+O verificador determinístico [`scripts/verificacao/lorenzo/verificar_diagnostico.py`](../../scripts/verificacao/lorenzo/verificar_diagnostico.py) reproduz de forma independente a fórmula de `H`, a validação de janela (60 min, 10/10 verificações), a precedência estrita do Passo 1 ao Passo 5 e os casos exatos dos CSVs de Davi (`dados/ativos_simulados.csv` e `dados/historico_simulado.csv`).
 
-### 3.1 Precedência e convenção de fronteiras verificadas (hipótese didática)
-
-> **Declaração explícita:** Os limiares `75,0` e `45,0` e o TTL de `60 min` são **hipóteses didáticas de verificação**, não parâmetros oficiais da Motiva. Caso #5 (Eduardo) e #7 (Lorenzo-Codex) consolidem outros cortes numéricos, a tabela abaixo e o script devem ser ajustados mantendo a mesma estrutura de testes de fronteira.
-
-Ordem estrita de avaliação:
-1. **Sentinela de erro de sensor** (`leitura_bruta_sensor` em `{1001, 101}` conforme NTCIP 1204) → `dados_insuficientes` (`qualidade_dado = sentinela_erro`), ação `inspecionar_telemetria`, `requer_confirmacao_humana = True`.
-2. **Qualidade declarada ou tipo/domínio inválido** (`qualidade_dado` em `{ausente, incompleta, invalida}`, `indice_saude` nulo/não numérico/fora de `[0, 100]` ou `idade_telemetria_min` nulo/negativo) → `dados_insuficientes`, ação `inspecionar_telemetria`, `requer_confirmacao_humana = True`.
-3. **Atualidade expirada (TTL)** (`idade_telemetria_min > 60` ou `qualidade_dado == desatualizada`) → `dados_insuficientes`, ação `inspecionar_telemetria`, `requer_confirmacao_humana = True`.
-4. **Sobreposição por falha crítica ativa, indisponibilidade ou divergência funcional severa** (`estado_operacional == indisponivel` ou `falha_critica_ativa == True` ou `mensagem_divergente_comandada == True` ou `alarmes_criticos > 0`) → `critica`, ação `encaminhar_priorizacao_critica`, `requer_confirmacao_humana = True`.
-5. **Faixas do índice de saúde (com telemetria válida e atual):**
-   - `indice_saude < 45,0` → `critica` (exclusivo em 45,0);
-   - `45,0 <= indice_saude < 75,0` ou `estado_operacional == degradado` → `atencao` (inclusivo em 45,0, exclusivo em 75,0);
-   - `indice_saude >= 75,0` e `estado_operacional == operacional` → `normal` (inclusivo em 75,0).
-6. **Regra anti-contagem de alarmes e prevenção de falso positivo de volume zero:**
-   - `alarmes_total` elevado com `alarmes_criticos == 0`, `falha_critica_ativa == False` e `indice_saude >= 75,0` **mantém `normal`** e apenas anota observação para revisão de calibração de alertas.
-   - Em SAT, `volume == 0` em janela de baixo fluxo com heartbeat/diagnóstico elétrico OK (`volume_zero_janela_baixo_fluxo == True`) **mantém `normal`** com nota de cruzamento contextual (FHWA Traffic Detector Handbook), sem disparar falso positivo crítico.
-7. **Invariante de desacoplamento:** alterar `criticidade` (`baixa` vs. `alta`) mantendo idênticas as variáveis de condição **não pode alterar** `condicao` em #7; `criticidade` é apenas preservada para consumo de #11.
-
-### 3.2 Como reproduzir a conferência
-
-A partir da raiz do repositório (Python 3.10+, sem dependências externas):
+### 3.1 Como reproduzir
 
 ```sh
 python3 scripts/verificacao/lorenzo/verificar_diagnostico.py
-```
-
-Para saída estruturada em JSON:
-
-```sh
 python3 scripts/verificacao/lorenzo/verificar_diagnostico.py --json
 ```
 
-### 3.3 Entradas, resultados esperados e conferência executada (16 casos + 1 invariante)
+### 3.2 Resultados verificados (17 casos + 1 invariante)
 
-Todos os registros abaixo são **sintéticos e fictícios** (sem coordenadas reais nem dados da Motiva). Os três casos principais (`C01`–`C03`) e os dois cenários adicionais (`C15`–`C16`) foram alinhados diretamente com Lorenzo-Codex via ORCA (`msg_1170d8a2ccbe`).
+Todos os dados são **sintéticos e fictícios** (`SIM-01`, trechos `Alfa`, `Beta` e `Gama`, sem GPS real nem dados da Motiva).
 
-| Caso | Ativo sintético | Entradas principais | Condição esperada | Qualidade esperada | Ação diagnóstica esperada | Conf. humana | Resultado observado |
+| Caso | Ativo / Evento | Entradas principais | `H` esperado | Condição | Qualidade | Conf. humana | Resultado |
 |---|---|---|---|---|---|---|---|
-| `C01_normal_cftv_alfa` | `CFTV-SIM-01` (Trecho Alfa) | `op=operacional`, `saude=85.0`, `idade=5m`, `alarmes=1 (0 crit)` | `normal` | `valida` | `monitorar` | Não | **PASS** |
-| `C02_atencao_pmv_beta` | `PMV-SIM-01` (Trecho Beta) | `op=degradado`, `saude=62.0`, `idade=10m`, `alarmes=3 (0 crit)` | `atencao` | `valida` | `inspecionar_ou_programar_manutencao` | Não | **PASS** |
-| `C03_critica_sat_gama_um_alarme` | `SAT-SIM-01` (Trecho Gama) | `op=indisponivel`, `saude=32.0`, `idade=4m`, `alarmes=1 (1 crit)`, `falha_critica=True` | `critica` | `valida` | `encaminhar_priorizacao_critica` | Sim | **PASS** |
-| `C04_dados_insuficientes_zero_alarmes` | `SCA-SIM-01` | `qual=ausente`, `saude=None`, `idade=None`, `alarmes=0` | `dados_insuficientes` | `ausente` | `inspecionar_telemetria` | Sim | **PASS** |
-| `C05_telemetria_desatualizada_indice_alto` | `CFTV-SIM-02` | `op=operacional`, `saude=92.0`, `idade=95m (>60m)`, `alarmes=0` | `dados_insuficientes` | `desatualizada` | `inspecionar_telemetria` | Sim | **PASS** |
-| `C06_sentinela_ntcip_1204` | `SCA-SIM-02` | `op=operacional`, `saude=88.0`, `leitura_bruta=1001` | `dados_insuficientes` | `sentinela_erro` | `inspecionar_telemetria` | Sim | **PASS** |
-| `C07_fronteira_normal_75_00_inclusivo` | `PMV-FRT-01` | `op=operacional`, `saude=75.0`, `idade=60m (=TTL)` | `normal` | `valida` | `monitorar` | Não | **PASS** |
-| `C08_fronteira_atencao_74_99` | `PMV-FRT-02` | `op=operacional`, `saude=74.99`, `idade=15m` | `atencao` | `valida` | `inspecionar_ou_programar_manutencao` | Não | **PASS** |
-| `C09_fronteira_atencao_45_00_inclusivo` | `SAT-FRT-01` | `op=operacional`, `saude=45.0`, `idade=15m` | `atencao` | `valida` | `inspecionar_ou_programar_manutencao` | Não | **PASS** |
-| `C10_fronteira_critica_44_99` | `SAT-FRT-02` | `op=operacional`, `saude=44.99`, `idade=15m` | `critica` | `valida` | `encaminhar_priorizacao_critica` | Sim | **PASS** |
-| `C11_adversarial_muitos_alarmes_nao_criticos` | `PMV-ADV-01` | `op=operacional`, `saude=82.0`, `alarmes=28 (0 crit)` | `normal` | `valida` | `monitorar` | Não | **PASS** |
-| `C12_adversarial_poucos_alarmes_falha_critica` | `PMV-ADV-02` | `op=operacional`, `saude=78.0`, `alarmes=1`, `falha_critica=True` | `critica` | `valida` | `encaminhar_priorizacao_critica` | Sim | **PASS** |
-| `C13_desacoplamento_criticidade_baixa_vs_alta` | `CFTV-DESAC-01` | `op=operacional`, `saude=60.0`, `criticidade=baixa` | `atencao` | `valida` | `inspecionar_ou_programar_manutencao` | Não | **PASS** |
-| `C14_entrada_fora_dominio_ou_tipo_invalido` | `SAT-INV-01` | `op=operacional`, `saude="N/A"`, `idade=5m` | `dados_insuficientes` | `invalida` | `inspecionar_telemetria` | Sim | **PASS** |
-| `C15_pmv_online_mensagem_divergente` | `PMV-SIM-02` | `op=operacional`, `saude=88.0`, `idade=2m`, `mensagem_divergente=True` (NTCIP 1203) | `critica` | `valida` | `encaminhar_priorizacao_critica` | Sim | **PASS** |
-| `C16_sat_volume_zero_trecho_vazio` | `SAT-SIM-02` | `op=operacional`, `saude=84.0`, `idade=3m`, `volume_zero_baixo_fluxo=True` (FHWA TDH) | `normal` | `valida` | `monitorar` | Não | **PASS** |
-| `INV01_desacoplamento_criticidade` | `CFTV-DESAC-01/02` | Compara `criticidade=baixa` vs. `alta` com mesma condição | Mesma `condicao=atencao`, criticidades preservadas | `valida` | Igual | Igual | **PASS** |
+| `C01_csv_cftv_sim_01_10h05` | `CFTV-SIM-01` · `CFTV-TEL-1000` | `indisp=0`, `falhas=0/10`, `idade=300s`, `crit=media` | `100.0` | `normal` | `valida` | Não | **PASS** |
+| `C02_csv_pmv_sim_01_10h05` | `PMV-SIM-01` · `PMV-TEL-1000` | `indisp=12`, `falhas=3/10`, `idade=300s`, `crit=alta` | `76.0` | `atencao` | `valida` | Não | **PASS** |
+| `C03_csv_sat_sim_01_10h05_um_alarme` | `SAT-SIM-01` · `SAT-TEL-1000` + `SAT-INSP-1000` | `indisp=54`, `falhas=9/10`, `FALHA_FUNCIONAL_CONFIRMADA`, `1 alarme`, `crit=alta` | `10.0` | `critica` | `valida` | Sim | **PASS** |
+| `C04_csv_sat_insp_1000_isolada_h_nulo` | `SAT-SIM-01` · `SAT-INSP-1000` | Sem janela elegível + `FALHA_FUNCIONAL_CONFIRMADA` (`300s`) | `None` | `critica` | `dados_insuficientes` | Sim | **PASS** |
+| `C05_csv_pmv_tel_1100_sem_resposta` | `PMV-SIM-01` · `PMV-TEL-1100` | `validas=0/10`, `indisp=None`, `falhas=None`, `CANAL_SEM_RESPOSTA` | `None` | `indeterminada` | `dados_insuficientes` | Sim | **PASS** |
+| `C06_csv_pmv_serie_08h00_e_09h00` | `PMV-SIM-01` · `PMV-TEL-0800` | `indisp=6`, `falhas=0/10` | `94.0` | `normal` | `valida` | Não | **PASS** |
+| `C07_csv_pmv_tel_0900` | `PMV-SIM-01` · `PMV-TEL-0900` | `indisp=6`, `falhas=2/10` | `86.0` | `normal` | `valida` | Não | **PASS** |
+| `C08_fronteira_h_80_inclusivo_idade_3600s` | `PMV-FRT-01` · `FRT-80` | `indisp=20`, `falhas=0/10`, `idade=3600s` (=60 min) | `80.0` | `normal` | `valida` | Não | **PASS** |
+| `C09_fronteira_h_79_atencao` | `PMV-FRT-02` · `FRT-79` | `indisp=21`, `falhas=0/10` | `79.0` | `atencao` | `valida` | Não | **PASS** |
+| `C10_fronteira_h_50_inclusivo_atencao` | `SAT-FRT-01` · `FRT-50` | `indisp=30`, `falhas=5/10` | `50.0` | `atencao` | `valida` | Não | **PASS** |
+| `C11_fronteira_h_49_critica` | `SAT-FRT-02` · `FRT-49` | `indisp=31`, `falhas=5/10` | `49.0` | `critica` | `valida` | Sim | **PASS** |
+| `C12_fronteira_idade_3601s_desatualizada` | `CFTV-FRT-TTL` · `FRT-TTL-3601` | `idade=3601s` (60 min + 1 s), `indisp=0`, `falhas=0/10` | `None` | `indeterminada` | `dados_insuficientes` | Sim | **PASS** |
+| `C13_janela_incompleta_9_de_10_validas` | `CFTV-FRT-9` · `FRT-COBERTURA-9` | `validas=9/10`, `indisp=0`, `falhas=0` | `None` | `indeterminada` | `dados_insuficientes` | Sim | **PASS** |
+| `C14_inconsistencia_falhas_maior_que_validas` | `SAT-INV-01` · `FRT-INCONS` | `falhas=11 > validas=10` | `None` | `indeterminada` | `dados_insuficientes` | Sim | **PASS** |
+| `C15_pmv_online_mensagem_incorreta_prevalece` | `PMV-ADV-MSG` · `PMV-INSP-MSG` | Online (`H=100.0`) + `FALHA_FUNCIONAL_CONFIRMADA` (mensagem incompatível com interdição) | `100.0` | `critica` | `valida` | Sim | **PASS** |
+| `C16_sat_volume_zero_trecho_vazio_e_contagem_101` | `SAT-ADV-ZERO` · `SAT-TEL-ZERO` | Volume zero em trecho vazio sem falha confirmada; contagem `101` aceita como válida | `100.0` | `normal` | `valida` | Não | **PASS** |
+| `C17_adversarial_muitos_alarmes_nao_criticos` | `PMV-ADV-ALR` · `PMV-TEL-ALR` | `28` alarmes não críticos com `H=100.0` | `100.0` | `normal` | `valida` | Não | **PASS** |
+| `INV01_desacoplamento_criticidade` | `PMV-DESAC-01/02` | Mesmo `H=76.0` com `criticidade=baixa` vs. `alta` | `76.0` | `atencao` (igual) | `valida` | Não | **PASS** |
 
-Saída resumida obtida na execução real em 01/12/2026:
+Saída real observada em 01/12/2026:
 ```text
-Resumo: 16/16 casos + 1 invariante aprovados (falhas=0).
+Resumo: 17/17 casos + 1 invariante aprovados (falhas=0).
 ```
 
 ---
 
-## 4. Protocolo de auditoria de fontes e coerência entre frentes (#12)
+## 4. Achados de auditoria entre frentes (#12) e comunicação ORCA
 
-### 4.1 Critérios objetivos para revisão das PRs de todas as frentes (#2–#11 e #14)
+### 4.1 Achados concretos encaminhados aos responsáveis
 
-1. **Rastreabilidade de fontes:** cada afirmação técnica relevante possui título, autor/instituição, URL funcional (HTTP 200 ou justificativa de acesso restrito) e data de consulta; nenhuma citação apenas de ferramenta de IA como fonte factual.
-2. **Separação epistemológica:** fatos de normas/documentação, hipóteses didáticas (pesos, limiares, TTL), proposta arquitetural futura (Sprint 2) e registros sintéticos estão claramente rotulados.
-3. **Ausência de alegações sem lastro ("greenwashing técnico"):** sem promessas de percentual de redução de custos, redução de falhas, economia energética ou acurácia de modelo de ML sem experimento real.
-4. **Coerência de contrato entre frentes:**
-   - Nomes de campos e unidades em `#4/#6` (Davi) coincidem exatamente com `#5` (Eduardo), `#7` (Lorenzo), `#9` (Guilherme) e `#10` (Gabriel).
-   - Os mesmos três (ou mais) ativos sintéticos e o cenário de dado insuficiente são reutilizados ponta a ponta.
-   - `indice_saude` não é descrito como probabilidade calibrada de falha; contagem isolada de alarmes não define risco/prioridade.
+| Artefato auditado | Achado verificado | Ação / Destinatário |
+|---|---|---|
+| **Davi-Codex** (`dados/ativos_simulados.csv`, `dados/historico_simulado.csv`) | Todos os 3 ativos (`CFTV-SIM-01` Alfa média, `PMV-SIM-01` Beta alta, `SAT-SIM-01` Gama alta) e os eventos `CFTV-TEL-1000` (`H=100`), `PMV-TEL-0800/0900/1000` (`H=94/86/76`), `SAT-TEL-1000` (`H=10`), `SAT-INSP-1000` (`FALHA_FUNCIONAL_CONFIRMADA`) e `PMV-TEL-1100` (`CANAL_SEM_RESPOSTA`) fecham exatamente com `diagnostico-v1`. | Conferido e validado (`C01`–`C07`). |
+| **Lorenzo-Codex** (`docs/pesquisa/equipamentos.md`, `docs/pesquisa/diagnostico.md`) | Ordem das 5 regras, cortes `50/80`, janela `60 min`, precedência de `FALHA_FUNCIONAL_CONFIRMADA`, caso `PMV-TEL-1100` e bordas `80/79/50/49/3601s` estão 100% coerentes com Davi. Nota menor: a issue #12 nomeia `docs/revisao-fontes.md`, enquanto os links internos em `equipamentos.md` apontam para `docs/pesquisa/fontes.md` — manter caminho consistente no README final. | Reportado via ORCA a Lorenzo-Codex. |
+| **Gabriel-Codex** (PR #21: `docs/pesquisa/manutencao.md`, `docs/pesquisa/painel-ia.md`) | **6 de 6 URLs externas retornaram HTTP 200** em 01/12/2026 (FHWA, DOE/FEMP, ANTT PER Nova 364, NIST/SEMATECH, W3C WCAG 2.2, NIST AI RMF 1.0). **Divergência factual encontrada em `painel-ia.md` (linha 24):** o texto afirma que "`SAT-ALR-1000` registra a falha funcional atual confirmada", mas no CSV de Davi `SAT-ALR-1000` é o alarme contextual (`SAT_SEM_LEITURA`) e **`SAT-INSP-1000`** é a inspeção com `FALHA_FUNCIONAL_CONFIRMADA`. | Reportado via ORCA em resposta à `msg_787d863fcbf4` para correção na PR #21. |
 
-### 4.2 Achados iniciais no estado atual da `main` e coordenação inter-frentes
+### 4.2 Registro de mensagens ORCA (01/12/2026)
 
-- **Estado da `main` verificado em 01/12/2026:** os arquivos de pesquisa `docs/pesquisa/*` e `dados/ativos_simulados.json` ainda não foram integrados na `main` (nenhuma PR aberta no momento desta verificação inicial). A conferência detalhada dos textos e URLs de cada frente será atualizada assim que as PRs de `#2–#11` forem publicadas.
-- **Alinhamentos disparados e negociados via ORCA (01/12/2026):**
-  - `msg_d156ce523a90` / `msg_0ae0932bd0b8` / `msg_1170d8a2ccbe` ↔ **Lorenzo-Codex (#2, #7, #12):** alinhados os 3 ativos principais (`CFTV-SIM-01` Alfa normal, `PMV-SIM-01` Beta atenção, `SAT-SIM-01` Gama crítica mesmo com 1 alarme), incluídos os testes de fronteira `C15` (PMV online com mensagem divergente) e `C16` (SAT volume zero em trecho vazio) e confirmado escopo exclusivo sem sobreposição (`docs/verificacao/lorenzo.md` e `scripts/verificacao/lorenzo/`).
-  - `msg_0625cc38718f` → **Davi-Codex (#4, #6, #13):** alinhamento de nomes/unidades em `dados/dicionario.csv`, representação de dado ausente/expirado e ativos sintéticos de `dados/ativos_simulados.json`.
-  - `msg_ba32e32579c2` → **Eduardo-Codex (#5, #8, #11):** alinhamento do retorno de `indice_saude` com dado ausente, faixas 0–100 sem dupla contagem de evidência e regra anti-contagem de alarmes.
-  - `msg_1905a96cce7e` → **Guilherme-Codex (#9):** separação de validação de qualidade/atualidade antes do diagnóstico e priorização (ISO 13374-1).
-  - `msg_11d3694930fa` → **Gabriel-Codex (#10/#14):** exibição de `dados_insuficientes`, motivos e confirmação humana no painel, além da revisão de fontes #12.
+- **Lorenzo-Codex (#2, #7, #12):** `msg_d156ce523a90` (alinhamento inicial), `msg_0ae0932bd0b8` (revisão PR #16), `msg_1170d8a2ccbe` / `msg_ca9f73e45904` (ativos e casos PMV/SAT), `msg_1f19fe0d31de` e `msg_9d839f875b18` (revisão do par recebida e aplicada nesta atualização).
+- **Davi-Codex (#4, #6, #13):** `msg_0625cc38718f` (interface de campos/CSVs).
+- **Eduardo-Codex (#5, #8, #11):** `msg_ba32e32579c2` (interface índice/priorização).
+- **Guilherme-Codex (#1, #9, #15):** `msg_1905a96cce7e` / `msg_b1ad7d87f858` (confirmação do fluxo na arquitetura: validação de qualidade antes do índice, evidência funcional independente levando a crítica sem índice, recorte CFTV/PMV/SAT de 60 min).
+- **Gabriel-Codex (#3, #10, #14):** `msg_11d3694930fa` / `msg_787d863fcbf4` (auditoria de fontes e achado `SAT-INSP-1000` na PR #21).
 
 ---
 
 ## 5. Limitações e pendências reais
 
-1. **Limiares provisórios:** os cortes `75,0` / `45,0` e `TTL = 60 min` são hipóteses didáticas para validar fronteiras e precedência; exigem reconciliação final com as escolhas de Eduardo (#5) e Lorenzo-Codex (#7).
-2. **Sem dados reais da Motiva:** todos os 14 casos de teste são sintéticos e não validam estatisticamente taxas reais de falha em campo.
-3. **ISO 13374-1 (HTTP 403 em cliente automatizado):** o portal da ISO bloqueou requisição direta via `curl`; o título e os seis blocos OSA-CBM foram conferidos na literatura técnica secundária e devem ser verificados manualmente em navegador caso o grupo cite cláusulas específicas.
-4. **Auditoria de #2–#11 pendente de PRs:** a revisão final de links e consistência cruzada (#12) depende da publicação dos rascunhos/PRs das demais frentes.
-5. **Revisão humana:** este documento registra verificação técnica automatizada/documental e não substitui revisão nem aprovação pessoal dos integrantes do grupo.
+1. **Hipóteses didáticas da Sprint 1:** os pesos `0,6 / 0,4`, os cortes `80 / 50` e a janela de `60 min` (10/10 verificações) são hipóteses propostas pela equipe e não parâmetros oficiais da Motiva.
+2. **Dados sintéticos:** todos os 17 casos verificados utilizam registros simulados e localização fictícia (`SIM-01`, Alfa/Beta/Gama), sem dados operacionais reais da Motiva.
+3. **Revisão das demais PRs em andamento:** a auditoria da PR #21 foi concluída; a conferência final do `README.md` consolidado depende da integração das demais frentes.
+4. **Revisão humana:** esta verificação técnica não substitui a revisão nem a aprovação pessoal dos alunos integrantes do grupo.

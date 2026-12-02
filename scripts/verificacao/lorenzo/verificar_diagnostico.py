@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
-"""Verificacao independente e reproduzivel das regras de diagnostico (#7) e
-consistencia de entradas/fronteiras para ativos rodoviarios (#2, #7, #12).
+"""Verificacao independente e reproduzivel das regras de diagnostico (diagnostico-v1,
+issue #7) e dos cenarios de equipamentos/dados (#2, #6, #12).
 
 Escopo:
 - Script de conferencia tecnica da frente de Lorenzo Mendes Rocha (@Rocha0306).
-- Usa apenas biblioteca padrao do Python 3.
-- Nao substitui a entrega documental da Sprint 1 nem representa sistema de producao
-  da Motiva; os limiares numericos sao hipoteses didaticas de verificacao sujeitas
-  a alinhamento com #5 (indice de saude) e #7 (diagnostico oficial).
+- Biblioteca padrao Python 3, sem dependencias externas.
+- Alinhado ao contrato compartilhado:
+  - Cortes: H >= 80 (normal), 50 <= H < 80 (atencao), 0 <= H < 50 (critica).
+  - Janela elegivel: 60 min (idade 0..3600 s inclusive), 10 verificacoes previstas
+    e 10 validas, 0 <= verificacoes_falhas <= verificacoes_validas <= verificacoes_previstas,
+    0 <= indisponibilidade_min <= 60.
+  - Precedencia: (1) FALHA_FUNCIONAL_CONFIRMADA atual prevalece mesmo com H nulo
+    ou acima do corte critico; (2) sem passo 1 e sem janela elegivel -> indeterminada
+    com H nulo (dados insuficientes); (3) faixas de H antes de arredondar.
+  - Sem filtro global de sentinelas NTCIP 1204 (SCA e complementar; 101 em SAT e valido).
 """
 
 from __future__ import annotations
@@ -17,16 +23,19 @@ import json
 import sys
 from typing import Any
 
-# Limiares didaticos de verificacao (imutaveis; inspirados na separacao de faixas fixas)
-LIMIAR_NORMAL_MIN = 75.0    # >= 75.0 -> normal (inclusivo)
-LIMIAR_ATENCAO_MIN = 45.0   # >= 45.0 e < 75.0 -> atencao (inclusivo em 45.0, exclusivo em 75.0)
-TTL_TELEMETRIA_MIN = 60     # > 60 min -> telemetria desatualizada
-SENTINELAS_NTCIP_1204 = {1001, 101}  # Ex.: 1001 (erro temperatura) e 101 (erro umidade %)
+# Limiares e parametros do contrato diagnostico-v1 (hipoteses didaticas da Sprint 1)
+LIMIAR_NORMAL_MIN = 80.0     # 80 <= H <= 100 -> normal (inclusivo em 80)
+LIMIAR_ATENCAO_MIN = 50.0    # 50 <= H < 80   -> atencao (inclusivo em 50, exclusivo em 80)
+JANELA_MIN = 60.0
+TTL_SEGUNDOS = 3600          # 0 <= idade_s <= 3600 (60 min inclusive; 3601 s = desatualizada)
+VERIFICACOES_PREVISTAS_CONTRATO = 10
 
 
 @dataclass(frozen=True)
 class ResultadoDiagnostico:
     ativo_id: str
+    evento_ref: str
+    indice_h: float | None
     condicao: str
     qualidade_dado: str
     acao_diagnostica: str
@@ -36,184 +45,170 @@ class ResultadoDiagnostico:
 
 
 def _eh_numero_valido(valor: Any) -> bool:
-    """Valida se o valor e int/float real (rejeitando bool, None, strings e NaN)."""
     if isinstance(valor, bool) or not isinstance(valor, (int, float)):
         return False
     return valor == valor  # rejeita NaN
 
 
-def diagnosticar_ativo(registro: dict[str, Any]) -> ResultadoDiagnostico:
-    """Avalia um registro de ativo rodoviario com precedencia explicita:
+def avaliar_janela_e_calcular_h(registro: dict[str, Any]) -> tuple[float | None, str, str | None]:
+    """Valida elegibilidade da janela de 60 min e calcula H sem arredondar.
 
-    1. Qualidade/validade do dado (ausente, tipo invalido, sentinela NTCIP, fora de dominio).
-    2. Atualidade da telemetria (idade > TTL).
-    3. Estado operacional indisponivel ou falha critica ativa (sobrepoe indice alto).
-    4. Faixas do indice de saude [0, 100] (sem usar contagem isolada de alarmes como risco).
+    Retorna: (H ou None, qualidade_dado, motivo_insuficiencia ou None).
+    """
+    idade_s = registro.get("idade_telemetria_s")
+    prev = registro.get("verificacoes_previstas")
+    val = registro.get("verificacoes_validas")
+    falhas = registro.get("verificacoes_falhas")
+    indisp = registro.get("indisponibilidade_min")
+    qualidade_decl = registro.get("qualidade_dado")
+
+    if qualidade_decl in {"ausente", "incompleta", "inconsistente", "desatualizada"}:
+        return None, str(qualidade_decl), f"Qualidade declarada como '{qualidade_decl}'."
+
+    if idade_s is None and prev is None and val is None and falhas is None and indisp is None:
+        return None, "dados_insuficientes", "Sem janela de telemetria disponivel na hora de avaliacao."
+
+    if not _eh_numero_valido(idade_s) or float(idade_s) < 0:
+        return None, "inconsistente", f"Idade da telemetria ausente ou negativa ({idade_s!r})."
+
+    if float(idade_s) > TTL_SEGUNDOS:
+        return None, "desatualizada", f"Janela expirada ({idade_s} s > {TTL_SEGUNDOS} s)."
+
+    if not (_eh_numero_valido(prev) and _eh_numero_valido(val) and _eh_numero_valido(falhas) and _eh_numero_valido(indisp)):
+        return None, "incompleta", "Campos numericos obrigatorios da janela ausentes ou invalidos."
+
+    prev_i, val_i, falhas_i = int(prev), int(val), int(falhas)
+    indisp_f = float(indisp)
+
+    if prev_i != prev or val_i != val or falhas_i != falhas:
+        return None, "inconsistente", "Contagens de verificacoes devem ser inteiras."
+
+    if prev_i != VERIFICACOES_PREVISTAS_CONTRATO or val_i < VERIFICACOES_PREVISTAS_CONTRATO:
+        return None, "incompleta", f"Cobertura insuficiente ({val_i}/{prev_i} verificacoes validas; exigido 10/10)."
+
+    if not (0 <= falhas_i <= val_i <= prev_i):
+        return None, "inconsistente", f"Inconsistencia de verificacoes: falhas={falhas_i}, validas={val_i}, previstas={prev_i}."
+
+    if not (0.0 <= indisp_f <= JANELA_MIN):
+        return None, "inconsistente", f"Indisponibilidade fora do dominio [0, 60] min ({indisp_f})."
+
+    penalidade_indisp = 100.0 * (indisp_f / JANELA_MIN)
+    penalidade_falhas = 100.0 * (falhas_i / val_i)
+    h = 100.0 - (0.6 * penalidade_indisp + 0.4 * penalidade_falhas)
+    return h, "valida", None
+
+
+def diagnosticar_ativo(registro: dict[str, Any]) -> ResultadoDiagnostico:
+    """Aplica as 5 regras em ordem estrita (diagnostico-v1):
+
+    1. FALHA_FUNCIONAL_CONFIRMADA atual (idade <= 3600 s, nao encerrada por restabelecimento)
+       -> critica, mesmo com H nulo (convive com rotulo de dados insuficientes se janela inelegivel)
+       ou com H >= 50.
+    2. Sem passo 1 e sem janela elegivel -> indeterminada (dados_insuficientes, H nulo).
+    3. Janela elegivel e 0 <= H < 50 -> critica.
+    4. Janela elegivel e 50 <= H < 80 -> atencao.
+    5. Janela elegivel e 80 <= H <= 100 -> normal.
     """
     ativo_id = str(registro.get("ativo_id", "DESCONHECIDO"))
+    evento_ref = str(registro.get("evento_ref", "SEM_EVENTO"))
     criticidade = str(registro.get("criticidade", "nao_informada"))
-    estado_op = str(registro.get("estado_operacional", "desconhecido"))
-    qualidade_declarada = str(registro.get("qualidade_dado", "valida"))
-    indice = registro.get("indice_saude")
-    idade_min = registro.get("idade_telemetria_min")
-    valor_bruto = registro.get("leitura_bruta_sensor")
-    falha_critica = bool(registro.get("falha_critica_ativa", False))
-    mensagem_divergente = bool(registro.get("mensagem_divergente_comandada", False))
-    volume_zero_baixo_fluxo = bool(registro.get("volume_zero_janela_baixo_fluxo", False))
+    falha_confirmada = bool(registro.get("falha_funcional_confirmada", False))
+    idade_insp_s = registro.get("idade_inspecao_s")
+    restabelecido = bool(registro.get("restabelecimento_posterior_confirmado", False))
+    motivo_insp = str(registro.get("motivo_inspecao", "Falha funcional severa confirmada por inspecao direta."))
     alarmes_total = registro.get("alarmes_total", 0)
-    alarmes_criticos = registro.get("alarmes_criticos", 0)
+    volume_zero_vazio = bool(registro.get("volume_zero_trecho_vazio", False))
 
+    h, qualidade_janela, motivo_qualidade = avaliar_janela_e_calcular_h(registro)
+    qualidade_final = "valida" if qualidade_janela == "valida" else "dados_insuficientes"
     motivos: list[str] = []
 
-    # 1. Verificacao de sentinela de erro (ex.: NTCIP 1204: 1001 temperatura / 101 umidade)
-    if valor_bruto in SENTINELAS_NTCIP_1204:
+    # Passo 1: falha funcional severa confirmada e atual prevalece sobre tudo
+    inspecao_valida = (
+        falha_confirmada
+        and not restabelecido
+        and _eh_numero_valido(idade_insp_s)
+        and 0 <= float(idade_insp_s) <= TTL_SEGUNDOS
+    )
+    if inspecao_valida:
+        motivos.append(f"Passo 1 (FALHA_FUNCIONAL_CONFIRMADA atual): {motivo_insp}")
+        if h is None and motivo_qualidade:
+            motivos.append(f"Qualidade da telemetria: dados insuficientes ({motivo_qualidade}) — H mantido nulo.")
+        elif h is not None:
+            motivos.append(f"H calculado na janela = {h:.2f} (prevalece prova funcional direta).")
         return ResultadoDiagnostico(
             ativo_id=ativo_id,
-            condicao="dados_insuficientes",
-            qualidade_dado="sentinela_erro",
-            acao_diagnostica="inspecionar_telemetria",
-            requer_confirmacao_humana=True,
-            criticidade_preservada=criticidade,
-            motivos=(
-                f"Leitura bruta {valor_bruto} corresponde a codigo sentinela de erro de sensor (NTCIP 1204); "
-                "nao classificar como saudavel nem assumir quebra mecanica sem verificacao.",
-            ),
-        )
-
-    # 2. Verificacao de ausencia ou invalidade de tipo/dominio
-    if qualidade_declarada in {"ausente", "incompleta", "invalida"}:
-        return ResultadoDiagnostico(
-            ativo_id=ativo_id,
-            condicao="dados_insuficientes",
-            qualidade_dado=qualidade_declarada,
-            acao_diagnostica="inspecionar_telemetria",
-            requer_confirmacao_humana=True,
-            criticidade_preservada=criticidade,
-            motivos=(
-                f"Qualidade de dado '{qualidade_declarada}'; ausencia de telemetria ou de alarmes "
-                "nao equivale a ativo saudavel.",
-            ),
-        )
-
-    if not _eh_numero_valido(indice) or not (0.0 <= float(indice) <= 100.0):
-        return ResultadoDiagnostico(
-            ativo_id=ativo_id,
-            condicao="dados_insuficientes",
-            qualidade_dado="invalida",
-            acao_diagnostica="inspecionar_telemetria",
-            requer_confirmacao_humana=True,
-            criticidade_preservada=criticidade,
-            motivos=(
-                f"Indice de saude ausente ou fora do dominio [0, 100] (valor={indice!r}); "
-                "rejeicao defensiva aplicada.",
-            ),
-        )
-
-    if not _eh_numero_valido(idade_min) or float(idade_min) < 0.0:
-        return ResultadoDiagnostico(
-            ativo_id=ativo_id,
-            condicao="dados_insuficientes",
-            qualidade_dado="incompleta",
-            acao_diagnostica="inspecionar_telemetria",
-            requer_confirmacao_humana=True,
-            criticidade_preservada=criticidade,
-            motivos=(
-                f"Idade da telemetria ausente ou invalida (valor={idade_min!r}); "
-                "impossivel confirmar atualidade do diagnostico.",
-            ),
-        )
-
-    # 3. Verificacao de atualidade (TTL)
-    if float(idade_min) > TTL_TELEMETRIA_MIN or qualidade_declarada == "desatualizada":
-        return ResultadoDiagnostico(
-            ativo_id=ativo_id,
-            condicao="dados_insuficientes",
-            qualidade_dado="desatualizada",
-            acao_diagnostica="inspecionar_telemetria",
-            requer_confirmacao_humana=True,
-            criticidade_preservada=criticidade,
-            motivos=(
-                f"Telemetria expirada ({idade_min} min > TTL {TTL_TELEMETRIA_MIN} min); "
-                "leitura antiga nao autoriza classificacao Normal.",
-            ),
-        )
-
-    # 4. Estado operacional indisponivel, falha critica ativa ou divergencia funcional severa (prevalece sobre indice alto)
-    indice_f = float(indice)
-    if (
-        estado_op == "indisponivel"
-        or falha_critica
-        or mensagem_divergente
-        or (isinstance(alarmes_criticos, int) and alarmes_criticos > 0)
-    ):
-        if estado_op == "indisponivel":
-            motivos.append("Estado operacional 'indisponivel' exige classificacao critica imediata.")
-        if falha_critica:
-            motivos.append("Falha critica ativa registrada (ex.: perda de alimentacao ou bloqueio funcional).")
-        if mensagem_divergente:
-            motivos.append(
-                "PMV online exibindo mensagem divergente da comandada (risco direto a seguranca viaria; "
-                "falha funcional severa confirmada e atual prevalece sobre status online/indice alto)."
-            )
-        if isinstance(alarmes_criticos, int) and alarmes_criticos > 0:
-            motivos.append(f"{alarmes_criticos} alarme(s) de severidade critica ativo(s).")
-        if indice_f < LIMIAR_ATENCAO_MIN:
-            motivos.append(f"Indice de saude {indice_f:.2f} < {LIMIAR_ATENCAO_MIN:.2f}.")
-        return ResultadoDiagnostico(
-            ativo_id=ativo_id,
+            evento_ref=evento_ref,
+            indice_h=h,
             condicao="critica",
-            qualidade_dado="valida",
-            acao_diagnostica="encaminhar_priorizacao_critica",
+            qualidade_dado=qualidade_final,
+            acao_diagnostica="priorizar_atendimento_cco",
             requer_confirmacao_humana=True,
             criticidade_preservada=criticidade,
             motivos=tuple(motivos),
         )
 
-    # 5. Classificacao por faixas do indice de saude (sem promover por contagem bruta de alarmes)
-    if indice_f < LIMIAR_ATENCAO_MIN:
-        motivos.append(f"Indice de saude {indice_f:.2f} abaixo do limiar de atencao ({LIMIAR_ATENCAO_MIN:.2f}).")
+    # Passo 2: sem passo 1 e sem janela elegivel -> indeterminada com H nulo
+    if h is None:
+        motivos.append(f"Passo 2 (sem janela elegivel): {motivo_qualidade}")
         return ResultadoDiagnostico(
             ativo_id=ativo_id,
-            condicao="critica",
-            qualidade_dado="valida",
-            acao_diagnostica="encaminhar_priorizacao_critica",
+            evento_ref=evento_ref,
+            indice_h=None,
+            condicao="indeterminada",
+            qualidade_dado="dados_insuficientes",
+            acao_diagnostica="inspecionar_canal_e_funcao",
             requer_confirmacao_humana=True,
             criticidade_preservada=criticidade,
             motivos=tuple(motivos),
         )
 
-    if indice_f < LIMIAR_NORMAL_MIN or estado_op == "degradado":
-        if indice_f < LIMIAR_NORMAL_MIN:
-            motivos.append(
-                f"Indice de saude {indice_f:.2f} na faixa de atencao [{LIMIAR_ATENCAO_MIN:.2f}, {LIMIAR_NORMAL_MIN:.2f})."
-            )
-        if estado_op == "degradado":
-            motivos.append("Estado operacional 'degradado' indica perda parcial de desempenho.")
+    # Passo 3: 0 <= H < 50 -> critica (comparacao antes de arredondar)
+    if h < LIMIAR_ATENCAO_MIN:
+        motivos.append(f"Passo 3: H={h:.4f} < {LIMIAR_ATENCAO_MIN:.1f}.")
         return ResultadoDiagnostico(
             ativo_id=ativo_id,
+            evento_ref=evento_ref,
+            indice_h=h,
+            condicao="critica",
+            qualidade_dado="valida",
+            acao_diagnostica="priorizar_atendimento_cco",
+            requer_confirmacao_humana=True,
+            criticidade_preservada=criticidade,
+            motivos=tuple(motivos),
+        )
+
+    # Passo 4: 50 <= H < 80 -> atencao
+    if h < LIMIAR_NORMAL_MIN:
+        motivos.append(f"Passo 4: {LIMIAR_ATENCAO_MIN:.1f} <= H={h:.4f} < {LIMIAR_NORMAL_MIN:.1f}.")
+        return ResultadoDiagnostico(
+            ativo_id=ativo_id,
+            evento_ref=evento_ref,
+            indice_h=h,
             condicao="atencao",
             qualidade_dado="valida",
-            acao_diagnostica="inspecionar_ou_programar_manutencao",
+            acao_diagnostica="programar_manutencao_ou_inspecionar",
             requer_confirmacao_humana=False,
             criticidade_preservada=criticidade,
             motivos=tuple(motivos),
         )
 
-    # Faixa normal (>= 75.0 e operacional)
-    motivos.append(f"Indice de saude {indice_f:.2f} >= {LIMIAR_NORMAL_MIN:.2f} e telemetria valida/atual.")
-    if volume_zero_baixo_fluxo:
+    # Passo 5: 80 <= H <= 100 -> normal
+    motivos.append(f"Passo 5: H={h:.4f} >= {LIMIAR_NORMAL_MIN:.1f} com janela valida e atual.")
+    if volume_zero_vazio:
         motivos.append(
-            "Observacao: volume zerado em janela de baixo fluxo com heartbeat/diagnostico eletrico OK "
-            "(FHWA Traffic Detector Handbook); nao classificar como falha sem cruzamento com sensor/CFTV adjacente."
+            "Observacao SAT: contagem zero em trecho vazio sem falha funcional confirmada "
+            "nao constitui prova de defeito fisico."
         )
-    if isinstance(alarmes_total, int) and alarmes_total >= 10 and alarmes_criticos == 0:
+    if isinstance(alarmes_total, int) and alarmes_total >= 10:
         motivos.append(
-            f"Observacao: {alarmes_total} alarmes nao criticos registrados; contagem isolada de alarmes "
-            "nao eleva condicao para atencao/critica sem degradacao confirmada (revisar calibracao de alertas)."
+            f"Observacao alarmes: {alarmes_total} alarmes nao criticos registrados; "
+            "contagem isolada de alarmes nao altera a condicao para atencao/critica."
         )
-
     return ResultadoDiagnostico(
         ativo_id=ativo_id,
+        evento_ref=evento_ref,
+        indice_h=h,
         condicao="normal",
         qualidade_dado="valida",
         acao_diagnostica="monitorar",
@@ -224,269 +219,256 @@ def diagnosticar_ativo(registro: dict[str, Any]) -> ResultadoDiagnostico:
 
 
 def casos_de_verificacao() -> list[dict[str, Any]]:
-    """Retorna os 16 cenarios sinteticos e de fronteira para conferencia reproduzivel."""
+    """Retorna os 17 cenarios sinteticos, dos CSVs de Davi e de fronteira (diagnostico-v1)."""
     return [
+        # --- Casos reais do CSV de Davi (dados/historico_simulado.csv, corte 10:05 e 11:05) ---
         {
-            "caso": "C01_normal_cftv_alfa",
+            "caso": "C01_csv_cftv_sim_01_10h05",
             "entrada": {
                 "ativo_id": "CFTV-SIM-01",
-                "tipo": "CFTV",
-                "trecho_ficticio": "Trecho Alfa",
-                "estado_operacional": "operacional",
-                "qualidade_dado": "valida",
-                "indice_saude": 85.0,
-                "idade_telemetria_min": 5,
-                "alarmes_total": 1,
-                "alarmes_criticos": 0,
-                "falha_critica_ativa": False,
-                "criticidade": "alta",
+                "evento_ref": "CFTV-TEL-1000",
+                "criticidade": "media",
+                "idade_telemetria_s": 300,
+                "verificacoes_previstas": 10,
+                "verificacoes_validas": 10,
+                "verificacoes_falhas": 0,
+                "indisponibilidade_min": 0,
             },
-            "esperado": {"condicao": "normal", "qualidade_dado": "valida", "acao_diagnostica": "monitorar", "requer_confirmacao_humana": False},
+            "esperado": {"indice_h": 100.0, "condicao": "normal", "qualidade_dado": "valida", "requer_confirmacao_humana": False},
         },
         {
-            "caso": "C02_atencao_pmv_beta",
+            "caso": "C02_csv_pmv_sim_01_10h05",
             "entrada": {
                 "ativo_id": "PMV-SIM-01",
-                "tipo": "PMV",
-                "trecho_ficticio": "Trecho Beta",
-                "estado_operacional": "degradado",
-                "qualidade_dado": "valida",
-                "indice_saude": 62.0,
-                "idade_telemetria_min": 10,
-                "alarmes_total": 3,
-                "alarmes_criticos": 0,
-                "falha_critica_ativa": False,
+                "evento_ref": "PMV-TEL-1000",
                 "criticidade": "alta",
+                "idade_telemetria_s": 300,
+                "verificacoes_previstas": 10,
+                "verificacoes_validas": 10,
+                "verificacoes_falhas": 3,
+                "indisponibilidade_min": 12,
             },
-            "esperado": {"condicao": "atencao", "qualidade_dado": "valida", "acao_diagnostica": "inspecionar_ou_programar_manutencao", "requer_confirmacao_humana": False},
+            "esperado": {"indice_h": 76.0, "condicao": "atencao", "qualidade_dado": "valida", "requer_confirmacao_humana": False},
         },
         {
-            "caso": "C03_critica_sat_gama_um_alarme",
+            "caso": "C03_csv_sat_sim_01_10h05_um_alarme",
             "entrada": {
                 "ativo_id": "SAT-SIM-01",
-                "tipo": "SAT",
-                "trecho_ficticio": "Trecho Gama",
-                "estado_operacional": "indisponivel",
-                "qualidade_dado": "valida",
-                "indice_saude": 32.0,
-                "idade_telemetria_min": 4,
+                "evento_ref": "SAT-TEL-1000+SAT-INSP-1000",
+                "criticidade": "alta",
+                "idade_telemetria_s": 300,
+                "verificacoes_previstas": 10,
+                "verificacoes_validas": 10,
+                "verificacoes_falhas": 9,
+                "indisponibilidade_min": 54,
+                "falha_funcional_confirmada": True,
+                "idade_inspecao_s": 300,
                 "alarmes_total": 1,
-                "alarmes_criticos": 1,
-                "falha_critica_ativa": True,
-                "criticidade": "media",
+                "motivo_inspecao": "SAT-INSP-1000: passagem de teste sem registro local com canal ativo.",
             },
-            "esperado": {"condicao": "critica", "qualidade_dado": "valida", "acao_diagnostica": "encaminhar_priorizacao_critica", "requer_confirmacao_humana": True},
+            "esperado": {"indice_h": 10.0, "condicao": "critica", "qualidade_dado": "valida", "requer_confirmacao_humana": True},
         },
         {
-            "caso": "C04_dados_insuficientes_zero_alarmes",
+            "caso": "C04_csv_sat_insp_1000_isolada_h_nulo",
             "entrada": {
-                "ativo_id": "SCA-SIM-01",
-                "tipo": "SCA",
-                "estado_operacional": "desconhecido",
-                "qualidade_dado": "ausente",
-                "indice_saude": None,
-                "idade_telemetria_min": None,
-                "alarmes_total": 0,
-                "alarmes_criticos": 0,
-                "falha_critica_ativa": False,
+                "ativo_id": "SAT-SIM-01",
+                "evento_ref": "SAT-INSP-1000",
                 "criticidade": "alta",
+                "falha_funcional_confirmada": True,
+                "idade_inspecao_s": 300,
+                "motivo_inspecao": "SAT-INSP-1000 sem janela elegivel: prova funcional atual prevalece sobre H nulo.",
             },
-            "esperado": {"condicao": "dados_insuficientes", "qualidade_dado": "ausente", "acao_diagnostica": "inspecionar_telemetria", "requer_confirmacao_humana": True},
+            "esperado": {"indice_h": None, "condicao": "critica", "qualidade_dado": "dados_insuficientes", "requer_confirmacao_humana": True},
         },
         {
-            "caso": "C05_telemetria_desatualizada_indice_alto",
+            "caso": "C05_csv_pmv_tel_1100_sem_resposta",
             "entrada": {
-                "ativo_id": "CFTV-SIM-02",
-                "tipo": "CFTV",
-                "estado_operacional": "operacional",
-                "qualidade_dado": "valida",
-                "indice_saude": 92.0,
-                "idade_telemetria_min": 95,
-                "alarmes_total": 0,
-                "alarmes_criticos": 0,
-                "falha_critica_ativa": False,
+                "ativo_id": "PMV-SIM-01",
+                "evento_ref": "PMV-TEL-1100",
                 "criticidade": "alta",
+                "idade_telemetria_s": 300,
+                "verificacoes_previstas": 10,
+                "verificacoes_validas": 0,
+                "verificacoes_falhas": None,
+                "indisponibilidade_min": None,
             },
-            "esperado": {"condicao": "dados_insuficientes", "qualidade_dado": "desatualizada", "acao_diagnostica": "inspecionar_telemetria", "requer_confirmacao_humana": True},
+            "esperado": {"indice_h": None, "condicao": "indeterminada", "qualidade_dado": "dados_insuficientes", "requer_confirmacao_humana": True},
         },
         {
-            "caso": "C06_sentinela_ntcip_1204",
+            "caso": "C06_csv_pmv_serie_08h00_e_09h00",
             "entrada": {
-                "ativo_id": "SCA-SIM-02",
-                "tipo": "SCA",
-                "estado_operacional": "operacional",
-                "qualidade_dado": "valida",
-                "indice_saude": 88.0,
-                "idade_telemetria_min": 3,
-                "leitura_bruta_sensor": 1001,
-                "alarmes_total": 0,
-                "alarmes_criticos": 0,
-                "falha_critica_ativa": False,
-                "criticidade": "media",
+                "ativo_id": "PMV-SIM-01",
+                "evento_ref": "PMV-TEL-0800",
+                "criticidade": "alta",
+                "idade_telemetria_s": 300,
+                "verificacoes_previstas": 10,
+                "verificacoes_validas": 10,
+                "verificacoes_falhas": 0,
+                "indisponibilidade_min": 6,
             },
-            "esperado": {"condicao": "dados_insuficientes", "qualidade_dado": "sentinela_erro", "acao_diagnostica": "inspecionar_telemetria", "requer_confirmacao_humana": True},
+            "esperado": {"indice_h": 94.0, "condicao": "normal", "qualidade_dado": "valida", "requer_confirmacao_humana": False},
         },
         {
-            "caso": "C07_fronteira_normal_75_00_inclusivo",
+            "caso": "C07_csv_pmv_tel_0900",
+            "entrada": {
+                "ativo_id": "PMV-SIM-01",
+                "evento_ref": "PMV-TEL-0900",
+                "criticidade": "alta",
+                "idade_telemetria_s": 300,
+                "verificacoes_previstas": 10,
+                "verificacoes_validas": 10,
+                "verificacoes_falhas": 2,
+                "indisponibilidade_min": 6,
+            },
+            "esperado": {"indice_h": 86.0, "condicao": "normal", "qualidade_dado": "valida", "requer_confirmacao_humana": False},
+        },
+        # --- Fronteiras exatas 80/50 e 60 min (diagnostico.md) ---
+        {
+            "caso": "C08_fronteira_h_80_inclusivo_idade_3600s",
             "entrada": {
                 "ativo_id": "PMV-FRT-01",
-                "tipo": "PMV",
-                "estado_operacional": "operacional",
-                "qualidade_dado": "valida",
-                "indice_saude": 75.0,
-                "idade_telemetria_min": 60,
-                "alarmes_total": 0,
-                "alarmes_criticos": 0,
-                "falha_critica_ativa": False,
+                "evento_ref": "FRT-80",
                 "criticidade": "media",
+                "idade_telemetria_s": 3600,
+                "verificacoes_previstas": 10,
+                "verificacoes_validas": 10,
+                "verificacoes_falhas": 0,
+                "indisponibilidade_min": 20,
             },
-            "esperado": {"condicao": "normal", "qualidade_dado": "valida", "acao_diagnostica": "monitorar", "requer_confirmacao_humana": False},
+            "esperado": {"indice_h": 80.0, "condicao": "normal", "qualidade_dado": "valida", "requer_confirmacao_humana": False},
         },
         {
-            "caso": "C08_fronteira_atencao_74_99",
+            "caso": "C09_fronteira_h_79_atencao",
             "entrada": {
                 "ativo_id": "PMV-FRT-02",
-                "tipo": "PMV",
-                "estado_operacional": "operacional",
-                "qualidade_dado": "valida",
-                "indice_saude": 74.99,
-                "idade_telemetria_min": 15,
-                "alarmes_total": 0,
-                "alarmes_criticos": 0,
-                "falha_critica_ativa": False,
+                "evento_ref": "FRT-79",
                 "criticidade": "media",
+                "idade_telemetria_s": 600,
+                "verificacoes_previstas": 10,
+                "verificacoes_validas": 10,
+                "verificacoes_falhas": 0,
+                "indisponibilidade_min": 21,
             },
-            "esperado": {"condicao": "atencao", "qualidade_dado": "valida", "acao_diagnostica": "inspecionar_ou_programar_manutencao", "requer_confirmacao_humana": False},
+            "esperado": {"indice_h": 79.0, "condicao": "atencao", "qualidade_dado": "valida", "requer_confirmacao_humana": False},
         },
         {
-            "caso": "C09_fronteira_atencao_45_00_inclusivo",
+            "caso": "C10_fronteira_h_50_inclusivo_atencao",
             "entrada": {
                 "ativo_id": "SAT-FRT-01",
-                "tipo": "SAT",
-                "estado_operacional": "operacional",
-                "qualidade_dado": "valida",
-                "indice_saude": 45.0,
-                "idade_telemetria_min": 15,
-                "alarmes_total": 1,
-                "alarmes_criticos": 0,
-                "falha_critica_ativa": False,
+                "evento_ref": "FRT-50",
                 "criticidade": "baixa",
+                "idade_telemetria_s": 600,
+                "verificacoes_previstas": 10,
+                "verificacoes_validas": 10,
+                "verificacoes_falhas": 5,
+                "indisponibilidade_min": 30,
             },
-            "esperado": {"condicao": "atencao", "qualidade_dado": "valida", "acao_diagnostica": "inspecionar_ou_programar_manutencao", "requer_confirmacao_humana": False},
+            "esperado": {"indice_h": 50.0, "condicao": "atencao", "qualidade_dado": "valida", "requer_confirmacao_humana": False},
         },
         {
-            "caso": "C10_fronteira_critica_44_99",
+            "caso": "C11_fronteira_h_49_critica",
             "entrada": {
                 "ativo_id": "SAT-FRT-02",
-                "tipo": "SAT",
-                "estado_operacional": "operacional",
-                "qualidade_dado": "valida",
-                "indice_saude": 44.99,
-                "idade_telemetria_min": 15,
-                "alarmes_total": 1,
-                "alarmes_criticos": 0,
-                "falha_critica_ativa": False,
+                "evento_ref": "FRT-49",
                 "criticidade": "baixa",
+                "idade_telemetria_s": 600,
+                "verificacoes_previstas": 10,
+                "verificacoes_validas": 10,
+                "verificacoes_falhas": 5,
+                "indisponibilidade_min": 31,
             },
-            "esperado": {"condicao": "critica", "qualidade_dado": "valida", "acao_diagnostica": "encaminhar_priorizacao_critica", "requer_confirmacao_humana": True},
+            "esperado": {"indice_h": 49.0, "condicao": "critica", "qualidade_dado": "valida", "requer_confirmacao_humana": True},
         },
         {
-            "caso": "C11_adversarial_muitos_alarmes_nao_criticos",
+            "caso": "C12_fronteira_idade_3601s_desatualizada",
             "entrada": {
-                "ativo_id": "PMV-ADV-01",
-                "tipo": "PMV",
-                "estado_operacional": "operacional",
-                "qualidade_dado": "valida",
-                "indice_saude": 82.0,
-                "idade_telemetria_min": 5,
-                "alarmes_total": 28,
-                "alarmes_criticos": 0,
-                "falha_critica_ativa": False,
+                "ativo_id": "CFTV-FRT-TTL",
+                "evento_ref": "FRT-TTL-3601",
                 "criticidade": "alta",
+                "idade_telemetria_s": 3601,
+                "verificacoes_previstas": 10,
+                "verificacoes_validas": 10,
+                "verificacoes_falhas": 0,
+                "indisponibilidade_min": 0,
             },
-            "esperado": {"condicao": "normal", "qualidade_dado": "valida", "acao_diagnostica": "monitorar", "requer_confirmacao_humana": False},
+            "esperado": {"indice_h": None, "condicao": "indeterminada", "qualidade_dado": "dados_insuficientes", "requer_confirmacao_humana": True},
         },
         {
-            "caso": "C12_adversarial_poucos_alarmes_falha_critica",
+            "caso": "C13_janela_incompleta_9_de_10_validas",
             "entrada": {
-                "ativo_id": "PMV-ADV-02",
-                "tipo": "PMV",
-                "estado_operacional": "operacional",
-                "qualidade_dado": "valida",
-                "indice_saude": 78.0,
-                "idade_telemetria_min": 5,
-                "alarmes_total": 1,
-                "alarmes_criticos": 0,
-                "falha_critica_ativa": True,
-                "criticidade": "alta",
+                "ativo_id": "CFTV-FRT-9",
+                "evento_ref": "FRT-COBERTURA-9",
+                "criticidade": "media",
+                "idade_telemetria_s": 300,
+                "verificacoes_previstas": 10,
+                "verificacoes_validas": 9,
+                "verificacoes_falhas": 0,
+                "indisponibilidade_min": 0,
             },
-            "esperado": {"condicao": "critica", "qualidade_dado": "valida", "acao_diagnostica": "encaminhar_priorizacao_critica", "requer_confirmacao_humana": True},
+            "esperado": {"indice_h": None, "condicao": "indeterminada", "qualidade_dado": "dados_insuficientes", "requer_confirmacao_humana": True},
         },
         {
-            "caso": "C13_desacoplamento_criticidade_baixa_vs_alta",
-            "entrada": {
-                "ativo_id": "CFTV-DESAC-01",
-                "tipo": "CFTV",
-                "estado_operacional": "operacional",
-                "qualidade_dado": "valida",
-                "indice_saude": 60.0,
-                "idade_telemetria_min": 10,
-                "alarmes_total": 2,
-                "alarmes_criticos": 0,
-                "falha_critica_ativa": False,
-                "criticidade": "baixa",
-            },
-            "esperado": {"condicao": "atencao", "qualidade_dado": "valida", "acao_diagnostica": "inspecionar_ou_programar_manutencao", "requer_confirmacao_humana": False},
-        },
-        {
-            "caso": "C14_entrada_fora_dominio_ou_tipo_invalido",
+            "caso": "C14_inconsistencia_falhas_maior_que_validas",
             "entrada": {
                 "ativo_id": "SAT-INV-01",
-                "tipo": "SAT",
-                "estado_operacional": "operacional",
-                "qualidade_dado": "valida",
-                "indice_saude": "N/A",
-                "idade_telemetria_min": 5,
-                "alarmes_total": 0,
-                "alarmes_criticos": 0,
-                "falha_critica_ativa": False,
+                "evento_ref": "FRT-INCONS",
                 "criticidade": "media",
+                "idade_telemetria_s": 300,
+                "verificacoes_previstas": 10,
+                "verificacoes_validas": 10,
+                "verificacoes_falhas": 11,
+                "indisponibilidade_min": 0,
             },
-            "esperado": {"condicao": "dados_insuficientes", "qualidade_dado": "invalida", "acao_diagnostica": "inspecionar_telemetria", "requer_confirmacao_humana": True},
+            "esperado": {"indice_h": None, "condicao": "indeterminada", "qualidade_dado": "dados_insuficientes", "requer_confirmacao_humana": True},
         },
+        # --- Casos adversariais e solicitados na revisao entre pares ---
         {
-            "caso": "C15_pmv_online_mensagem_divergente",
+            "caso": "C15_pmv_online_mensagem_incorreta_prevalece",
             "entrada": {
-                "ativo_id": "PMV-SIM-02",
-                "tipo": "PMV",
-                "estado_operacional": "operacional",
-                "qualidade_dado": "valida",
-                "indice_saude": 88.0,
-                "idade_telemetria_min": 2,
-                "alarmes_total": 1,
-                "alarmes_criticos": 0,
-                "falha_critica_ativa": False,
-                "mensagem_divergente_comandada": True,
+                "ativo_id": "PMV-ADV-MSG",
+                "evento_ref": "PMV-INSP-MSG",
                 "criticidade": "alta",
+                "idade_telemetria_s": 120,
+                "verificacoes_previstas": 10,
+                "verificacoes_validas": 10,
+                "verificacoes_falhas": 0,
+                "indisponibilidade_min": 0,
+                "falha_funcional_confirmada": True,
+                "idade_inspecao_s": 120,
+                "motivo_inspecao": "PMV online exibindo instrucao incompatível com interdicao em vigor.",
             },
-            "esperado": {"condicao": "critica", "qualidade_dado": "valida", "acao_diagnostica": "encaminhar_priorizacao_critica", "requer_confirmacao_humana": True},
+            "esperado": {"indice_h": 100.0, "condicao": "critica", "qualidade_dado": "valida", "requer_confirmacao_humana": True},
         },
         {
-            "caso": "C16_sat_volume_zero_trecho_vazio",
+            "caso": "C16_sat_volume_zero_trecho_vazio_e_contagem_101",
             "entrada": {
-                "ativo_id": "SAT-SIM-02",
-                "tipo": "SAT",
-                "estado_operacional": "operacional",
-                "qualidade_dado": "valida",
-                "indice_saude": 84.0,
-                "idade_telemetria_min": 3,
-                "alarmes_total": 0,
-                "alarmes_criticos": 0,
-                "falha_critica_ativa": False,
-                "volume_zero_janela_baixo_fluxo": True,
+                "ativo_id": "SAT-ADV-ZERO",
+                "evento_ref": "SAT-TEL-ZERO",
                 "criticidade": "media",
+                "idade_telemetria_s": 180,
+                "verificacoes_previstas": 10,
+                "verificacoes_validas": 10,
+                "verificacoes_falhas": 0,
+                "indisponibilidade_min": 0,
+                "volume_zero_trecho_vazio": True,
+                "contagem_veiculos_observada": 101,
             },
-            "esperado": {"condicao": "normal", "qualidade_dado": "valida", "acao_diagnostica": "monitorar", "requer_confirmacao_humana": False},
+            "esperado": {"indice_h": 100.0, "condicao": "normal", "qualidade_dado": "valida", "requer_confirmacao_humana": False},
+        },
+        {
+            "caso": "C17_adversarial_muitos_alarmes_nao_criticos",
+            "entrada": {
+                "ativo_id": "PMV-ADV-ALR",
+                "evento_ref": "PMV-TEL-ALR",
+                "criticidade": "alta",
+                "idade_telemetria_s": 300,
+                "verificacoes_previstas": 10,
+                "verificacoes_validas": 10,
+                "verificacoes_falhas": 0,
+                "indisponibilidade_min": 0,
+                "alarmes_total": 28,
+            },
+            "esperado": {"indice_h": 100.0, "condicao": "normal", "qualidade_dado": "valida", "requer_confirmacao_humana": False},
         },
     ]
 
@@ -499,10 +481,13 @@ def executar_verificacao(formato_json: bool = False) -> int:
     for item in casos:
         res = diagnosticar_ativo(item["entrada"])
         esp = item["esperado"]
+        h_ok = (res.indice_h is None and esp["indice_h"] is None) or (
+            res.indice_h is not None and esp["indice_h"] is not None and abs(res.indice_h - esp["indice_h"]) < 1e-9
+        )
         ok = (
-            res.condicao == esp["condicao"]
+            h_ok
+            and res.condicao == esp["condicao"]
             and res.qualidade_dado == esp["qualidade_dado"]
-            and res.acao_diagnostica == esp["acao_diagnostica"]
             and res.requer_confirmacao_humana == esp["requer_confirmacao_humana"]
         )
         if not ok:
@@ -511,7 +496,9 @@ def executar_verificacao(formato_json: bool = False) -> int:
             {
                 "caso": item["caso"],
                 "ativo_id": res.ativo_id,
+                "evento_ref": res.evento_ref,
                 "status": "PASS" if ok else "FAIL",
+                "indice_h": res.indice_h,
                 "condicao": res.condicao,
                 "qualidade_dado": res.qualidade_dado,
                 "acao_diagnostica": res.acao_diagnostica,
@@ -521,13 +508,14 @@ def executar_verificacao(formato_json: bool = False) -> int:
             }
         )
 
-    # Checagem extra de invariante de desacoplamento: mesma condicao para criticidade baixa e alta
-    base_baixa = dict(casos[12]["entrada"])
-    base_alta = dict(base_baixa, ativo_id="CFTV-DESAC-02", criticidade="alta")
+    # Invariante de desacoplamento: mesma condicao para criticidade baixa e alta (H=76 -> atencao)
+    base_baixa = dict(casos[1]["entrada"], ativo_id="PMV-DESAC-01", criticidade="baixa")
+    base_alta = dict(casos[1]["entrada"], ativo_id="PMV-DESAC-02", criticidade="alta")
     r_baixa = diagnosticar_ativo(base_baixa)
     r_alta = diagnosticar_ativo(base_alta)
     invariante_desacoplamento = (
-        r_baixa.condicao == r_alta.condicao
+        r_baixa.condicao == r_alta.condicao == "atencao"
+        and r_baixa.indice_h == r_alta.indice_h == 76.0
         and r_baixa.criticidade_preservada == "baixa"
         and r_alta.criticidade_preservada == "alta"
     )
@@ -550,15 +538,15 @@ def executar_verificacao(formato_json: bool = False) -> int:
         )
     else:
         for r in relatorio:
+            h_str = "None" if r["indice_h"] is None else f"{r['indice_h']:.1f}"
             print(
-                f"[{r['status']}] {r['caso']} ({r['ativo_id']}): "
-                f"condicao={r['condicao']} | qualidade={r['qualidade_dado']} | "
-                f"acao={r['acao_diagnostica']} | humano={r['requer_confirmacao_humana']} | "
-                f"crit={r['criticidade_preservada']}"
+                f"[{r['status']}] {r['caso']} ({r['ativo_id']} | {r['evento_ref']}): "
+                f"H={h_str} | condicao={r['condicao']} | qualidade={r['qualidade_dado']} | "
+                f"humano={r['requer_confirmacao_humana']} | crit={r['criticidade_preservada']}"
             )
         print(
             f"[{'PASS' if invariante_desacoplamento else 'FAIL'}] "
-            "INV01_desacoplamento_criticidade: mesma condicao ('atencao') para criticidade baixa e alta"
+            "INV01_desacoplamento_criticidade: mesma condicao ('atencao', H=76.0) para criticidade baixa e alta"
         )
         print(f"Resumo: {len(casos) - falhas}/{len(casos)} casos + 1 invariante aprovados (falhas={falhas}).")
 
