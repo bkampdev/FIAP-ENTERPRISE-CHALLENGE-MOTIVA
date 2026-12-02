@@ -1,0 +1,4 @@
+ativo_id,tipo,rodovia_simulada,trecho_simulado,km_simulado,criticidade,justificativa_criticidade,origem
+CFTV-SIM-01,CFTV,SIM-01,Alfa,12,media,Cobertura visual parcial por câmera alternativa no cenário,simulacao_cma
+PMV-SIM-01,PMV,SIM-01,Beta,28,alta,Mensagens de desvio antes de uma bifurcação sem painel alternativo no cenário,simulacao_cma
+SAT-SIM-01,SAT,SIM-01,Gama,43,alta,Coleta de tráfego sem ponto redundante no mesmo trecho fictício,simulacao_cma
