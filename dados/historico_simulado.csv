@@ -1,0 +1,11 @@
+evento_id,ativo_id,data_hora,registrado_em,tipo_evento,origem,estado_operacional,indisponibilidade_min,verificacoes_previstas,verificacoes_validas,verificacoes_falhas,codigo_evento,descricao
+PMV-TEL-0800,PMV-SIM-01,2026-11-30T08:00:00-03:00,2026-11-30T08:02:00-03:00,telemetria,simulacao_cma,operante,6,10,10,0,,Uma interrupção breve entre verificações funcionais
+CFTV-TEL-0900,CFTV-SIM-01,2026-11-30T09:00:00-03:00,2026-11-30T09:02:00-03:00,telemetria,simulacao_cma,degradado,12,10,10,3,,Fluxo de vídeo interrompido e imagem intermitente
+PMV-TEL-0900,PMV-SIM-01,2026-11-30T09:00:00-03:00,2026-11-30T09:02:00-03:00,telemetria,simulacao_cma,degradado,6,10,10,2,,Dois testes de legibilidade falharam
+CFTV-MAN-0905,CFTV-SIM-01,2026-11-30T09:05:00-03:00,2026-11-30T09:06:00-03:00,manutencao,simulacao_cma,,,,,,CONFERENCIA_POS_RETORNO,Conferência de vídeo após recuperação na virada da janela
+CFTV-TEL-1000,CFTV-SIM-01,2026-11-30T10:00:00-03:00,2026-11-30T10:02:00-03:00,telemetria,simulacao_cma,operante,0,10,10,0,,Fluxo de vídeo observado durante toda a janela
+PMV-TEL-1000,PMV-SIM-01,2026-11-30T10:00:00-03:00,2026-11-30T10:02:00-03:00,telemetria,simulacao_cma,degradado,12,10,10,3,,Interrupções e falhas no teste de legibilidade da mensagem
+SAT-ALR-1000,SAT-SIM-01,2026-11-30T10:00:00-03:00,2026-11-30T10:01:00-03:00,alarme,simulacao_cma,,,,,,SAT_SEM_LEITURA,Alarme único do coletor simulado no recorte
+SAT-INSP-1000,SAT-SIM-01,2026-11-30T10:00:00-03:00,2026-11-30T10:03:00-03:00,inspecao,simulacao_cma,indisponivel,,,,,FALHA_FUNCIONAL_CONFIRMADA,Passagem de teste no ponto de coleta sem registro local com canal de transmissão ativo
+SAT-TEL-1000,SAT-SIM-01,2026-11-30T10:00:00-03:00,2026-11-30T10:02:00-03:00,telemetria,simulacao_cma,indisponivel,54,10,10,9,,Nove verificações retornaram ausência funcional de leitura com comunicação disponível
+PMV-TEL-1100,PMV-SIM-01,2026-11-30T11:00:00-03:00,2026-11-30T11:02:00-03:00,telemetria,simulacao_cma,desconhecido,,10,0,,CANAL_SEM_RESPOSTA,O coletor observou ausência de retorno do canal e não conseguiu testar a função do painel
