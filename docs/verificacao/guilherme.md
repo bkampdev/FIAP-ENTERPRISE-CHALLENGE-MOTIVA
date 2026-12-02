@@ -15,7 +15,7 @@ A Sprint 1 do Enterprise Challenge (Motiva + FIAP) é **documental e de pesquisa
 |---|---|---|---|---|
 | 1. Nome da equipe e RMs dos integrantes | Organização | #1, #14, #15 | **Estruturalmente presente** (5 nomes, RMs e handles conferidos); nome "Equipe CMA" ainda marcado como provisório | Confirmar nome definitivo em #1 e regularizar Grupo 16 no FIAP ON (#15) |
 | 2. Descrição do problema e contexto | Frente 1 (geral) | #2, #3, #14 | Resumo inicial presente; pesquisa detalhada pendente de integração | Evitar alegações de acesso a dados reais da Motiva ou ganhos percentuais sem fonte |
-| 3. Resultados das três frentes e aprofundamentos escolhidos | Frente 1 (**A**), Frente 2 (**A** e **C**), Frente 3 (**A** e **C**; **B** opcional) | #1–#11, #14 | Aprofundamentos propostos explícitos; conteúdo das pesquisas ainda em produção | O enunciado exige `>= 1` opção por frente; manter claro que escolhas adicionais (2C, 3A+3C, eventual 3B) são expansão controlada e não dispensam os temas gerais |
+| 3. Resultados das três frentes e aprofundamentos escolhidos | Frente 1 (**A**), Frente 2 (**A** e **C**), Frente 3 (**A**, **B** e **C** — F3-B adotada) | #1–#11, #14 | Aprofundamentos definidos; conteúdo das pesquisas em consolidação | O enunciado exige `>= 1` opção por frente; manter claro que escolhas adicionais (2C, 3A+3B+3C) são expansão controlada e não dispensam os temas gerais |
 | 4. Definição de dados e indicadores | Frente 2 (geral + A + C) | #4, #5, #6, #14 | Marcado como "A definir e justificar" no `main` | Alinhar formato do cadastro (`ativos_simulados.json` na issue #6 vs. `ativos_simulados.csv` no contrato v0.1 do Davi) |
 | 5. Diagrama da arquitetura do CMA | Frente 3 (geral + C) | #9, #14 | Marcado como "A produzir na issue #9"; `docs/diagramas/` sem `.svg`/`.png` no `main` | O enunciado exige **imagem no repositório referenciada no README**; Mermaid textual isolado não satisfaz o critério |
 | 6. Regras de diagnóstico, classificação e priorização | Frente 2 (geral) + Frente 3 (A) | #7, #11, #14 | Marcado como "A definir em #7/#11" no `main` | Preservar separação estrita entre índice de saúde, condição, qualidade do dado, criticidade e prioridade |
@@ -61,20 +61,26 @@ Durante o cruzamento independente entre `issues.json`, `contrato-davi-proposta.m
 
 ### 2.3 Matriz reproduzível de 10 cenários de limite e fronteira
 
-Os 10 cenários abaixo são executados de forma determinística pelo script [`scripts/verificacao/guilherme/verificar_entregas_guilherme.py`](../../scripts/verificacao/guilherme/verificar_entregas_guilherme.py) usando um modelo independente de verificação de invariantes arquiteturais (`versao_regras = verif-indep-0.2`; penalidades didáticas 50/50 para teste estrutural, sem substituir a fórmula final da issue #5):
+Os 10 cenários abaixo são executados de forma determinística pelo script [`scripts/verificacao/guilherme/verificar_entregas_guilherme.py`](../../scripts/verificacao/guilherme/verificar_entregas_guilherme.py) (`versao_regras = verif-indep-0.3`), alinhado aos pesos **60/40** (indisponibilidade/falhas) e à política de ausência de dados negociados na matriz final da PR #22 (`msg_e87fdc2422a1`), sem substituir a documentação normativa das issues #5, #7 e #11:
 
 | ID | Cenário / Fronteira testada | Entrada resumida | Saída esperada | Invariante arquitetural verificada |
 |---|---|---|---|---|
 | `SIM-01` | Nominal (`CFTV-SIM-01`, criticidade média) | `0/0/10/10`, `operante`, idade `60 min` | `qualidade=valida`, `indice=100.0`, `condicao=normal`, `acao=monitorar` | Fluxo nominal completo com trilha rastreável |
-| `SIM-02` | Atenção (`PMV-SIM-01`, criticidade alta) | `12/3/10/10`, `degradado`, idade `60 min` | `qualidade=valida`, `indice=75.0`, `condicao=atencao`, `acao=programar_manutencao` | Separação entre degradação moderada e criticidade alta |
+| `SIM-02` | Atenção (`PMV-SIM-01`, criticidade alta) | `12/3/10/10`, `degradado`, idade `60 min` | `qualidade=valida`, `indice=76.0` (60/40), `condicao=atencao`, `acao=programar_manutencao` | Separação entre degradação moderada e criticidade alta |
 | `SIM-03` | Crítico com apenas 1 alarme (`SAT-SIM-01`) | `54/9/10/10`, `indisponivel` + 1 evento `alarme` | `qualidade=valida`, `indice=10.0`, `condicao=critica`, `acao=priorizar_atendimento` | Prioridade não depende de grande volume de alarmes |
-| `SIM-04` | Ausência total de telemetria e 0 alarmes (`PMV-SIM-01`) | `eventos = []` | `qualidade=sem_dados`, `indice=null`, `condicao=indeterminada`, `acao != monitorar` | Zero alarmes + ausência de dado **nunca** vira saudável |
+| `SIM-04` | Ausência total de telemetria e 0 alarmes (`PMV-SIM-01`) | `eventos = []` | `qualidade=sem_dados`, `indice=null`, `condicao=indeterminada`, `prioridade=P3`, `acao=inspecionar`, `aviso_central=True` | Zero alarmes + ausência de dado **nunca** vira saudável; em criticidade alta aciona `P3 inspecionar` + aviso à central |
 | `SIM-05` | Janela lacunar / incompleta (`PMV-SIM-01`) | `indisponibilidade=null`, `validas=null` | `qualidade=incompleta`, `indice=null`, `condicao=indeterminada`, `acao=inspecionar` | Gate de qualidade bloqueia índice sintético fictício |
 | `SIM-06` | Telemetria desatualizada (`> 60 min`, idade `61 min`) | `0/0/10/10` com timestamp `13:59Z` (ref. `15:00Z`) | `qualidade=desatualizada`, `indice=null`, `condicao=indeterminada`, `acao=inspecionar` | Corte temporal estrito de 60 min impede falsos saudáveis antigos |
-| `SIM-07` | Desempate por criticidade (`PMV` alta vs. `CFTV` média) | Ambos `12/3/10/10` (`indice=75.0`, `atencao`) | `rank(PMV)=3 < rank(CFTV)=4`; `programar_manutencao` vs. `inspecionar` | Condição e criticidade atuam como dimensões independentes |
+| `SIM-07` | Desempate por criticidade (`PMV` alta vs. `CFTV` média) | Ambos `12/3/10/10` (`indice=76.0`, `atencao`) | `rank(PMV)=3 < rank(CFTV)=4`; `programar_manutencao` vs. `inspecionar` | Condição e criticidade atuam como dimensões independentes |
 | `SIM-08` | Deduplicação + domínio inválido (`CFTV-SIM-01`) | `EV-DUP` repetido + `EV-BAD` (`falhas=9 > validas=8`) | `duplicados_ignorados=1`, `EV-BAD` rejeitado, `confirmacao_humana=pendente` | Idempotência na ingestão e rejeição de registros inconsistentes |
 | `SIM-09` | Inspeção funcional confirmando perda sem telemetria (`PMV-SIM-01`) | `inspecao_funcional` (`perda_funcao_confirmada=True`), sem telemetria | `qualidade=sem_dados`, `indice=null`, `condicao=critica`, `acao=priorizar_atendimento` | Evidência funcional direta prevalece sobre perda de comunicação |
-| `SIM-10` | Corte sem arredondamento na fronteira `80.0` | `indisp=18.01 min`, `falhas=1/10` → `indice_exato=79.9917` | `condicao=atencao` (não promovido a `normal` por arredondamento) | Aplicação rigorosa do intervalo `[50, 80)` antes de formatar exibição |
+| `SIM-10` | Corte sem arredondamento na fronteira `80.0` (60/40) | `indisp=16.01 min`, `falhas=1/10` → `indice_exato=79.99` | `condicao=atencao` (não promovido a `normal` por arredondamento) | Aplicação rigorosa do intervalo `[50, 80)` antes de formatar exibição |
+
+### 2.4 Inspeção visual e automatizada do diagrama renderizado (#9)
+
+O conjunto de artefatos renderizados pelo par da frente (`docs/diagramas/arquitetura-cma.drawio`, `arquitetura-cma.svg` e `arquitetura-cma.png`) foi inspecionado tanto pela suíte automatizada (`--repo <worktree_par>`) quanto visualmente:
+- **Resultado automatizado sobre o worktree do par:** **17 `PASS` | 2 `WARN` | 0 `FAIL`** (`ARQ-01` e `ARQ-02` aprovados; `arquitetura-cma.svg` com XML válido e `arquitetura-cma.png` em `2002x1990 px`, legível; 22 links relativos verificados com 0 quebrados; restando apenas `RDM-03` e `ARQ-03` pendentes da consolidação do `README.md` em #14).
+- **Inspeção visual do PNG (`2002x1990 px`):** tipografia nítida, sem sobreposição ou corte; subtítulo declara explicitamente *"Sprint 1 · Proposta com dados de ativos rodoviários fictícios"*; apresenta `Quarentena` para rejeição na importação, bifurcação explícita após `Qualidade da janela` (`Suficiente` → `Índice e tendência` vs. `Insuficiente` → `Índice indisponível`), ramo dedicado de `Evidência funcional`, convergência em `Diagnóstico da condição`, `Priorização` com versões/janela/eventos, `Painel operacional` e `Decisão humana` preservando a recomendação original.
 
 ---
 
@@ -158,6 +164,8 @@ Quando as PRs de produção de #1, #9, #14 e #15 forem integradas na `main`, a r
 | `msg_2efe380a7061` / `msg_f0273aa073a2` | Recebidas ← Guilherme-Codex | Proposta de camadas de #9, rastreabilidade e caminhos candidatos do diagrama |
 | `msg_651f79776595` | Enviada → Guilherme-Codex | Resposta de revisão técnica com 3 ajustes concretos: bifurcação explícita do gate de qualidade, campos de rastreabilidade multi-evento/versionamento e alinhamento de nomes de arquivos (`arquitetura.{mmd,svg,png}` e `.json` vs `.csv`) |
 | `msg_1f3e0549f407` | Recebida ← Guilherme-Codex | Confirmação de bloqueio de autenticação na consulta ao portal FIAP ON em 01/12 e dupla conferência da API GitHub |
+| `msg_60a7db52f84c` | Enviada → Guilherme-Codex | Pedido de revisão da PR #19 |
+| `msg_e87fdc2422a1` | Recebida ← Guilherme-Codex | Revisão da PR #19: confirmou execução de `17 PASS / 2 WARN / 0 FAIL` sobre os arquivos renderizados, adoção de F3-B e alinhamento dos pesos 60/40 (`PMV H=76`) e política `P3 inspecionar` + aviso à central para ausência de dados em criticidade alta (PR #22) |
 
 ---
 

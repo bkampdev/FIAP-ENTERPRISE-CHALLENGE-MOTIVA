@@ -372,14 +372,16 @@ def avaliar_fluxo_arquitetural(
     *,
     agora_utc: datetime,
     limite_atraso_min: int = 60,
-    versao_regras: str = "verif-indep-0.2",
+    versao_regras: str = "verif-indep-0.3",
 ) -> dict[str, Any]:
     """Modelo independente de verificacao do contrato de camadas da arquitetura (#9).
 
-    Alinhado ao contrato negociado via ORCA com Davi (msg_ec70870cb445) e Lorenzo
-    (msg_7f99c506d144): janela de 60 min, atraso > 60 min, cortes sem arredondar
-    (normal >= 80, atencao [50, 80), critica < 50) e prevalencia de falha funcional
-    confirmada por inspecao sobre insuficiencia de telemetria.
+    Alinhado ao contrato negociado via ORCA com Davi (msg_ec70870cb445), Lorenzo
+    (msg_7f99c506d144) e matriz final de #5/#11 (PR #22, msg_e87fdc2422a1):
+    janela de 60 min, atraso > 60 min, pesos 60/40 (indisponibilidade/falhas),
+    cortes sem arredondar (normal >= 80, atencao [50, 80), critica < 50),
+    ausencia de dados em criticidade alta -> P3 inspecionar + alerta central,
+    e prevalencia de falha funcional confirmada por inspecao.
     """
     # 1. Deduplicacao por evento_id
     vistos: set[str] = set()
@@ -465,8 +467,9 @@ def avaliar_fluxo_arquitetural(
         }
 
     # 5. Bifurcacao arquitetural explicita (qualidade != valida NUNCA vira saudavel)
+    # Conforme matriz final (PR #22 / msg_e87fdc2422a1): ausencia em criticidade alta -> P3 inspecionar + aviso central
     if qualidade != "valida":
-        acao = "priorizar_atendimento" if (qualidade == "sem_dados" and criticidade == "alta") else "inspecionar"
+        aviso_central = criticidade == "alta"
         return {
             "ativo_id": ativo["ativo_id"],
             "janela_referencia": janela_ref,
@@ -478,17 +481,19 @@ def avaliar_fluxo_arquitetural(
             "indice_saude": None,
             "condicao": "indeterminada",
             "criticidade": criticidade,
-            "acao_recomendada": acao,
+            "prioridade": "P3" if criticidade == "alta" else "P4",
+            "acao_recomendada": "inspecionar",
+            "aviso_central": aviso_central,
             "motivo": f"Gate de qualidade bloqueou calculo de indice ({qualidade}); ausencia/atraso nao equivale a ativo saudavel.",
             "confirmacao_humana": "pendente",
         }
 
-    # 6. Indice didatico de verificacao (50/50 sobre penalidade de indisponibilidade e taxa de falha)
+    # 6. Indice de saude alinhado a PR #22 (pesos 60% indisponibilidade / 40% falhas)
     # Cortes avaliados sobre valor NAO arredondado: normal >= 80, atencao [50, 80), critica < 50
     assert ultima_valida is not None
     pen_indisp = 100.0 * (ultima_valida["indisponibilidade_min"] / 60.0)
     pen_falhas = 100.0 * (ultima_valida["verificacoes_falhas"] / ultima_valida["verificacoes_validas"])
-    indice_exato = max(0.0, min(100.0, 100.0 - 0.5 * pen_indisp - 0.5 * pen_falhas))
+    indice_exato = max(0.0, min(100.0, 100.0 - 0.60 * pen_indisp - 0.40 * pen_falhas))
 
     # 7. Diagnostico separado da priorizacao
     if indice_exato >= 80.0 and ultima_valida.get("estado_operacional") == "operante":
@@ -550,7 +555,7 @@ def run_boundary_suite() -> list[CheckResult]:
     ok1 = r1["indice_saude"] == 100.0 and r1["condicao"] == "normal" and r1["acao_recomendada"] == "monitorar"
     results.append(CheckResult("SIM-01", "#9", "Cenario nominal CFTV-SIM-01 (0/0/10/10)", "PASS" if ok1 else "FAIL", json.dumps(r1, ensure_ascii=False)))
 
-    # C2: PMV atencao (12/3/10/10) -> pen_indisp=20, pen_falhas=30 -> indice=75.0
+    # C2: PMV atencao (12/3/10/10) -> pen_indisp=20 (x0.6=12), pen_falhas=30 (x0.4=12) -> indice=76.0 (PR #22)
     r2 = avaliar_fluxo_arquitetural(
         pmv,
         [{
@@ -560,8 +565,8 @@ def run_boundary_suite() -> list[CheckResult]:
         }],
         agora_utc=agora,
     )
-    ok2 = r2["indice_saude"] == 75.0 and r2["condicao"] == "atencao" and r2["acao_recomendada"] == "programar_manutencao"
-    results.append(CheckResult("SIM-02", "#9", "Cenario atencao PMV-SIM-01 (12/3/10/10)", "PASS" if ok2 else "FAIL", json.dumps(r2, ensure_ascii=False)))
+    ok2 = r2["indice_saude"] == 76.0 and r2["condicao"] == "atencao" and r2["acao_recomendada"] == "programar_manutencao"
+    results.append(CheckResult("SIM-02", "#9", "Cenario atencao PMV-SIM-01 (12/3/10/10, H=76.0 com pesos 60/40)", "PASS" if ok2 else "FAIL", json.dumps(r2, ensure_ascii=False)))
 
     # C3: SAT critico com apenas 1 alarme (54/9/10/10) -> pen_indisp=90, pen_falhas=90 -> indice=10.0
     r3 = avaliar_fluxo_arquitetural(
@@ -583,10 +588,17 @@ def run_boundary_suite() -> list[CheckResult]:
     ok3 = r3["indice_saude"] == 10.0 and r3["condicao"] == "critica" and r3["acao_recomendada"] == "priorizar_atendimento"
     results.append(CheckResult("SIM-03", "#9", "Cenario critico SAT-SIM-01 com 1 unico alarme (54/9/10/10)", "PASS" if ok3 else "FAIL", json.dumps(r3, ensure_ascii=False)))
 
-    # C4: Fronteira sem_dados (0 alarmes, nenhuma telemetria) -> NAO pode ser saudavel
+    # C4: Fronteira sem_dados (0 alarmes, nenhuma telemetria) -> P3 inspecionar + aviso central (PR #22)
     r4 = avaliar_fluxo_arquitetural(pmv, [], agora_utc=agora)
-    ok4 = r4["qualidade_dado"] == "sem_dados" and r4["indice_saude"] is None and r4["condicao"] == "indeterminada" and r4["acao_recomendada"] != "monitorar"
-    results.append(CheckResult("SIM-04", "#9", "Fronteira sem_dados com 0 alarmes nao gera saudavel", "PASS" if ok4 else "FAIL", json.dumps(r4, ensure_ascii=False)))
+    ok4 = (
+        r4["qualidade_dado"] == "sem_dados"
+        and r4["indice_saude"] is None
+        and r4["condicao"] == "indeterminada"
+        and r4["prioridade"] == "P3"
+        and r4["acao_recomendada"] == "inspecionar"
+        and r4["aviso_central"] is True
+    )
+    results.append(CheckResult("SIM-04", "#9", "Fronteira sem_dados PMV alta gera P3 inspecionar + aviso central (nunca saudavel)", "PASS" if ok4 else "FAIL", json.dumps(r4, ensure_ascii=False)))
 
     # C5: Fronteira janela incompleta (verificacoes_validas = None)
     r5 = avaliar_fluxo_arquitetural(
@@ -614,7 +626,7 @@ def run_boundary_suite() -> list[CheckResult]:
     ok6 = r6["qualidade_dado"] == "desatualizada" and r6["indice_saude"] is None and r6["condicao"] == "indeterminada"
     results.append(CheckResult("SIM-06", "#9", "Fronteira dado desatualizado (>60 min, idade=61 min) bloqueia indice", "PASS" if ok6 else "FAIL", json.dumps(r6, ensure_ascii=False)))
 
-    # C7: Desempate por criticidade (mesmo indice 75.0 / condicao atencao, criticidade alta vs media)
+    # C7: Desempate por criticidade (mesmo indice 76.0 / condicao atencao, criticidade alta vs media)
     r7_media = avaliar_fluxo_arquitetural(
         cftv,
         [{
@@ -625,7 +637,7 @@ def run_boundary_suite() -> list[CheckResult]:
         agora_utc=agora,
     )
     ok7 = (
-        r2["indice_saude"] == r7_media["indice_saude"] == 75.0
+        r2["indice_saude"] == r7_media["indice_saude"] == 76.0
         and r2["condicao"] == r7_media["condicao"] == "atencao"
         and r2["rank_prioridade"] < r7_media["rank_prioridade"]
     )
@@ -676,13 +688,13 @@ def run_boundary_suite() -> list[CheckResult]:
     ok9 = r9["qualidade_dado"] == "sem_dados" and r9["indice_saude"] is None and r9["condicao"] == "critica" and r9["acao_recomendada"] == "priorizar_atendimento"
     results.append(CheckResult("SIM-09", "#9/#7", "Inspecao funcional confirmando perda prevalece com critica e indice nulo", "PASS" if ok9 else "FAIL", json.dumps(r9, ensure_ascii=False)))
 
-    # C10: Fronteira sem arredondamento (indisp=18.01 min -> pen_indisp=30.0167, falhas=1/10 -> pen_falhas=10 -> indice_exato=79.9917 < 80 -> atencao)
+    # C10: Fronteira sem arredondamento (60/40: indisp=16.01 min -> 0.6*26.6833=16.01, falhas=1/10 -> 0.4*10=4.0 -> indice_exato=79.99 < 80 -> atencao)
     r10 = avaliar_fluxo_arquitetural(
         cftv,
         [{
             "evento_id": "EV-LIM-80", "ativo_id": "CFTV-SIM-01", "data_hora": "2026-12-01T14:00:00Z",
             "tipo_evento": "telemetria", "estado_operacional": "operante",
-            "indisponibilidade_min": 18.01, "verificacoes_previstas": 10, "verificacoes_validas": 10, "verificacoes_falhas": 1,
+            "indisponibilidade_min": 16.01, "verificacoes_previstas": 10, "verificacoes_validas": 10, "verificacoes_falhas": 1,
         }],
         agora_utc=agora,
     )
