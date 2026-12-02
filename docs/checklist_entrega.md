@@ -1,21 +1,22 @@
-# Checklist - ainda pendente
+# Checklist da entrega · Sprint 1
 
-- [x] Orientações locais lidas e cruzadas com o portal em 04/11/2026.
-- [x] Transcrição consultada para distinguir Challenge, fases e Global Solution.
-- [x] Prazo oficial confirmado: 02/12/2026 às 23h59, São Paulo.
-- [ ] Nome da equipe e escolhas de aprofundamento confirmados.
-- [ ] Quatro colegas aceitaram convites de escrita no GitHub.
-- [ ] Cinco integrantes conferidos na atividade atual da FIAP (Grupo 16 na leitura inicial).
-- [ ] Pesquisas das três frentes com análise própria e fontes verificadas.
-- [ ] Dados, indicadores e três exemplos consistentes.
-- [ ] Arquitetura exportada em imagem e exibida no README.
-- [ ] Regras, prioridades e proposta do painel documentadas.
-- [ ] Papel computacional/IA e limitações explicados.
-- [ ] Plano da Sprint 02 com funcionalidades, sequência e tecnologias.
-- [ ] README central completo, com equipe/RMs e referências.
-- [ ] Revisões e correções registradas para o commit final.
-- [ ] TXT conferido com somente a URL correta e acesso do avaliador verificado.
-- [ ] TXT enviado e confirmação posterior do portal registrada.
-- [ ] Requisito de Pitch presencial acompanhado conforme orientação oficial.
+O anexo indicado no enunciado é [repositorio_github.txt](../repositorio_github.txt), com a URL do GitHub em uma única linha. O [README](../README.md) é o documento central de avaliação. [Atividade 684159 no FIAP ON](https://on.fiap.com.br/mod/assign/view.php?id=684159)
 
-Situação inicial do portal: entrega pendente e apenas Guilherme no Grupo 16. Publicação do repositório e geração do TXT não comprovam envio acadêmico nem realização de Pitch.
+## Pacote técnico
+
+- [x] Enunciado e aula de dúvidas cruzados. O entregável é o TXT e a proposta está no README. A Sprint 1 é documental.
+- [x] Nome de projeto Equipe CMA, cinco RMs e aprofundamentos definidos no [plano de trabalho](plano-trabalho.md) e no [escopo](escopo.md).
+- [x] GitHub público, quatro colegas com permissão de escrita e zero convites pendentes. Conferência via API em 01/12/2026.
+- [x] TXT conferido byte a byte com a URL pública retornada pelo GitHub, seguida apenas de quebra de linha.
+- [x] Fonte editável e imagens SVG/PNG da arquitetura conferidas no [diagrama do CMA](diagramas/README.md).
+- [x] [Plano da Sprint 2](plano-sprint-2.md) com funcionalidades, ordem, dependências, tecnologias e critérios de aceite.
+- [x] Conferidos no README final os [nove itens da matriz](plano-trabalho.md#matriz-dos-nove-itens-do-readme), as referências e o SVG incorporado no commit publicado [`bce7fd3`](https://github.com/bkampdev/FIAP-ENTERPRISE-CHALLENGE-MOTIVA/commit/bce7fd308c4d4c291fd066c3119809fba7384825).
+- [x] No mesmo commit, conferidos os três índices (100, 76 e 10), as regras, a prioridade, o painel e o caso sem índice atual. O verificador `--final` passou em modo normal e com `python3 -O`, incluindo 63 links relativos e 14 âncoras. [Revisão de fontes](pesquisa/fontes.md) · [Validação integrada](pesquisa/validacao-integrada.md)
+
+## FIAP ON
+
+O registro de 04/11/2026 apontava entrega pendente e somente Guilherme visível no Grupo 16. O prazo registrado era **02/12/2026 às 23h59**, horário de São Paulo. Em 01/12, a tentativa de consulta retornou à tela de login. Prazo vigente, grupo e formulário seguem pendentes de reconferência autenticada. [Atividade Sprint 1 Motiva](https://on.fiap.com.br/mod/assign/view.php?id=684159)
+
+- [ ] Conferir prazo, composição dos cinco integrantes e formulário na atividade autenticada.
+- [ ] Ter confirmação do envio do TXT no portal, com estado posterior e anexo correto visível.
+- [ ] Conferir a orientação e acompanhar o Pitch presencial. A consulta histórica registrou que ele é condição para a nota do Challenge.
