@@ -29,7 +29,7 @@ Orientações: português claro, títulos, exemplos/tabelas quando úteis, diagr
 
 ## Prazo, grupo e Pitch
 
-Prazo do portal: **02/12/2026 às 23h59**, America/Sao_Paulo, entrega durante a Fase 4. Na leitura de 04/11, atividade pendente e Grupo 16 com apenas Guilherme visível; regularizar em #15. O portal avisa que a nota do Challenge depende de Pitch presencial; não inventar data/formato adicional e conferir a orientação oficial quando essa etapa for realizada.
+Prazo registrado no portal: **02/12/2026 às 23h59**, America/Sao_Paulo, entrega durante a Fase 4. Na leitura histórica de 04/11, a atividade estava pendente e o Grupo 16 mostrava apenas Guilherme. Em 02/12/2026, o responsável confirmou o envio do TXT; a conclusão da Sprint 1 está registrada no [checklist](checklist_entrega.md). O Pitch presencial é etapa posterior, conforme a orientação da FIAP.
 
 ## Aula de dúvidas de 28/10/2026
 

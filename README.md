@@ -137,6 +137,8 @@ O protótipo local favorece a reprodução com CSV e testes. Uma etapa posterior
 
 A entrega acadêmica desta Sprint é o [TXT com a URL do repositório](repositorio_github.txt). Prazo registrado para 02/12/2026 às 23h59, horário de São Paulo. O [registro dos requisitos](docs/requisitos.md) distingue a documentação da Sprint 1, a confirmação no portal e a etapa de Pitch.
 
+**Sprint 1 entregue:** o responsável confirmou o envio do TXT em 02/12/2026. O Pitch presencial é uma etapa posterior.
+
 ## Referências
 
 - FIAP. *Enterprise Challenge, Sprint 1, Motiva*. Consulta registrada em 04/11/2026. Enunciado, nove itens, prazo e formato de entrega. [Atividade no FIAP ON](https://on.fiap.com.br/mod/assign/view.php?id=684159).
