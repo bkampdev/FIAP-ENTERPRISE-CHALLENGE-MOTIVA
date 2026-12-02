@@ -21,17 +21,43 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-VERSAO_REGRA = "cma-verificacao-v1.0"
+VERSAO_REGRA = "cma-verificacao-v1.1"
 TIPOS_VALIDOS = {"CFTV", "PMV", "SAT"}
 CRITICIDADES_VALIDAS = {"baixa", "media", "alta"}
-TIPOS_EVENTO_VALIDOS = {"telemetria", "alarme", "manutencao"}
+TIPOS_EVENTO_VALIDOS = {"telemetria", "alarme", "manutencao", "inspecao"}
 ESTADOS_OPERACIONAIS_VALIDOS = {"operante", "degradado", "indisponivel", "desconhecido"}
 ORIGEM_SINTETICA = "simulacao_cma"
 RODOVIA_SINTETICA = "SIM-01"
 
+CABECALHO_ATIVOS = [
+    "ativo_id",
+    "tipo",
+    "rodovia_simulada",
+    "trecho_simulado",
+    "km_simulado",
+    "criticidade",
+    "justificativa_criticidade",
+    "origem",
+]
+CABECALHO_HISTORICO = [
+    "evento_id",
+    "ativo_id",
+    "data_hora",
+    "registrado_em",
+    "tipo_evento",
+    "origem",
+    "estado_operacional",
+    "indisponibilidade_min",
+    "verificacoes_previstas",
+    "verificacoes_validas",
+    "verificacoes_falhas",
+    "codigo_evento",
+    "descricao",
+]
+
 JANELA_MIN = 60.0
 VERIFICACOES_PREVISTAS_PADRAO = 10
-IDADE_MAXIMA_SEG = 3600  # 60:00 exato (<= 60 min valido; 60:01 invalido)
+IDADE_MAXIMA_SEG = 3600  # 60:00 exato (0 <= idade <= 60 min valido; 60:01 invalido)
 PESO_INDISPONIBILIDADE = 0.6
 PESO_FALHAS = 0.4
 
@@ -75,20 +101,38 @@ def parse_rfc3339(valor: str) -> datetime:
     return dt
 
 
+def ler_csv_estrito(caminho: Path, cabecalho_esperado: list[str]) -> tuple[list[dict[str, str]], list[str]]:
+    """Le CSV com csv.reader validando cabecalho exato e largura de todas as linhas."""
+    erros: list[str] = []
+    registros: list[dict[str, str]] = []
+    with caminho.open(encoding="utf-8", newline="") as f:
+        leitor = csv.reader(f)
+        try:
+            cabecalho = next(leitor)
+        except StopIteration:
+            return [], [f"{caminho.name}: arquivo vazio."]
+
+        if cabecalho != cabecalho_esperado:
+            erros.append(
+                f"{caminho.name}: cabecalho divergente. Esperado={cabecalho_esperado}, obtido={cabecalho}"
+            )
+            return [], erros
+
+        largura = len(cabecalho_esperado)
+        for num_linha, linha in enumerate(leitor, start=2):
+            if len(linha) != largura:
+                erros.append(
+                    f"{caminho.name} linha {num_linha}: largura {len(linha)} != {largura} colunas esperadas."
+                )
+                continue
+            registros.append(dict(zip(cabecalho_esperado, linha)))
+    return registros, erros
+
+
 def validar_ativo(registro: dict[str, Any]) -> list[str]:
     """Valida um registro do cadastro de ativos simulados."""
     erros: list[str] = []
-    obrigatorios = (
-        "ativo_id",
-        "tipo",
-        "rodovia_simulada",
-        "trecho_simulado",
-        "km_simulado",
-        "criticidade",
-        "justificativa_criticidade",
-        "origem",
-    )
-    for campo in obrigatorios:
+    for campo in CABECALHO_ATIVOS:
         val = registro.get(campo)
         if val is None or str(val).strip() == "":
             erros.append(f"Campo obrigatorio ausente no cadastro: {campo}")
@@ -205,6 +249,27 @@ def validar_evento(evento: dict[str, Any], ativos_por_id: dict[str, dict[str, An
     return erros
 
 
+def validar_unicidade_janelas(eventos: list[dict[str, Any]]) -> list[str]:
+    """Detecta colisao da chave (ativo_id, data_hora) em eventos de telemetria."""
+    erros: list[str] = []
+    vistas: dict[tuple[str, datetime], str] = {}
+    for ev in eventos:
+        if ev.get("tipo_evento") != "telemetria":
+            continue
+        try:
+            chave = (ev["ativo_id"], parse_rfc3339(ev["data_hora"]))
+        except ValueError:
+            continue
+        if chave in vistas:
+            erros.append(
+                f"Colisao de janela de telemetria para {ev['ativo_id']} em {ev['data_hora']}: "
+                f"{vistas[chave]} e {ev.get('evento_id')}"
+            )
+        else:
+            vistas[chave] = str(ev.get("evento_id", ""))
+    return erros
+
+
 def calcular_indice_saude(
     indisponibilidade_min: float | None,
     verificacoes_previstas: int | None,
@@ -228,7 +293,6 @@ def calcular_indice_saude(
     pen_indisp = 100.0 * (indisponibilidade_min / JANELA_MIN)
     pen_falhas = 100.0 * (verificacoes_falhas / verificacoes_validas)
     h = 100.0 - (PESO_INDISPONIBILIDADE * pen_indisp) - (PESO_FALHAS * pen_falhas)
-    # Limita a [0, 100] sem arredondar cortes de fronteira
     h = max(0.0, min(100.0, h))
     return h, "valida"
 
@@ -263,16 +327,50 @@ def avaliar_ativo(
     avaliado_em: str,
     rec_seq: int = 1,
 ) -> ResultadoAvaliacao:
-    """Avalia um ativo usando a janela mais recente por data_hora (nao por registrado_em)."""
+    """Avalia um ativo no instante avaliado_em ignorando eventos ainda nao registrados no recorte."""
     dt_eval = parse_rfc3339(avaliado_em)
-    telemetrias = [e for e in eventos_ativo if e["tipo_evento"] == "telemetria"]
-    # Ordenacao temporal por data_hora (e registrado_em como desempate deterministico)
+
+    # Sem vazamento de futuro: considera apenas eventos conhecidos no recorte (registrado_em <= avaliado_em e data_hora <= avaliado_em)
+    eventos_conhecidos = [
+        e
+        for e in eventos_ativo
+        if parse_rfc3339(e["registrado_em"]) <= dt_eval and parse_rfc3339(e["data_hora"]) <= dt_eval
+    ]
+
+    # Inspecao independente atual com falha funcional confirmada (0 <= idade <= 60 min)
+    inspecoes_criticas = [
+        e
+        for e in eventos_conhecidos
+        if e.get("tipo_evento") == "inspecao"
+        and e.get("codigo_evento") == "FALHA_FUNCIONAL_CONFIRMADA"
+        and e.get("estado_operacional") == "indisponivel"
+        and 0.0 <= (dt_eval - parse_rfc3339(e["data_hora"])).total_seconds() <= IDADE_MAXIMA_SEG
+    ]
+
+    telemetrias = [e for e in eventos_conhecidos if e["tipo_evento"] == "telemetria"]
     telemetrias_ord = sorted(
         telemetrias,
         key=lambda e: (parse_rfc3339(e["data_hora"]), parse_rfc3339(e["registrado_em"])),
     )
 
     if not telemetrias_ord:
+        if inspecoes_criticas:
+            ids_insp = tuple(e["evento_id"] for e in inspecoes_criticas)
+            prioridade, conf = recomendar_prioridade("critica", ativo["criticidade"])
+            return ResultadoAvaliacao(
+                recomendacao_id=f"REC-VER-{rec_seq:03d}",
+                versao_regra=VERSAO_REGRA,
+                avaliado_em=avaliado_em,
+                ativo_id=ativo["ativo_id"],
+                evento_ids_base=ids_insp,
+                qualidade_dado="ausente",
+                indice_saude=None,
+                condicao="critica",
+                criticidade=ativo["criticidade"],
+                prioridade=prioridade,
+                motivo="Inspecao independente atual com FALHA_FUNCIONAL_CONFIRMADA prevalece sem telemetria.",
+                requer_confirmacao_humana=conf,
+            )
         prioridade, conf = recomendar_prioridade("indeterminada", ativo["criticidade"])
         return ResultadoAvaliacao(
             recomendacao_id=f"REC-VER-{rec_seq:03d}",
@@ -285,7 +383,7 @@ def avaliar_ativo(
             condicao="indeterminada",
             criticidade=ativo["criticidade"],
             prioridade=prioridade,
-            motivo="Nenhuma telemetria registrada para o ativo.",
+            motivo="Nenhuma telemetria registrada no recorte para o ativo.",
             requer_confirmacao_humana=conf,
         )
 
@@ -321,23 +419,15 @@ def avaliar_ativo(
 
     h_atual, qualidade = calcular_indice_saude(indisp, prev, val, falhas)
 
-    # Checa atualidade (60:00 valido; 60:01 desatualizada)
     if idade_seg > IDADE_MAXIMA_SEG:
         qualidade = "desatualizada"
         h_atual = None
 
-    # Checa prova funcional severa atual confirmada (prevalece mesmo com H nulo)
-    prova_funcional_atual = any(
-        e.get("codigo_evento") == "FALHA_FUNCIONAL_CONFIRMADA"
-        and (dt_eval - parse_rfc3339(e["data_hora"])).total_seconds() <= IDADE_MAXIMA_SEG
-        for e in eventos_ativo
-    )
-
-    if prova_funcional_atual and h_atual is None:
+    if inspecoes_criticas:
         condicao = "critica"
         motivo = (
-            f"FALHA_FUNCIONAL_CONFIRMADA atual prevalece mesmo com indice nulo "
-            f"(qualidade={qualidade})."
+            f"Inspecao independente atual com FALHA_FUNCIONAL_CONFIRMADA prevalece "
+            f"(qualidade={qualidade}, H={h_atual})."
         )
     elif qualidade != "valida":
         condicao = "indeterminada"
@@ -354,14 +444,9 @@ def avaliar_ativo(
 
     prioridade, conf = recomendar_prioridade(condicao, ativo["criticidade"])
     eventos_base = (atual["evento_id"],)
-    if prova_funcional_atual:
-        ids_prova = tuple(
-            e["evento_id"]
-            for e in eventos_ativo
-            if e.get("codigo_evento") == "FALHA_FUNCIONAL_CONFIRMADA"
-            and (dt_eval - parse_rfc3339(e["data_hora"])).total_seconds() <= IDADE_MAXIMA_SEG
-        )
-        eventos_base = tuple(dict.fromkeys((*eventos_base, *ids_prova)))
+    if inspecoes_criticas:
+        ids_insp = tuple(e["evento_id"] for e in inspecoes_criticas)
+        eventos_base = tuple(dict.fromkeys((*eventos_base, *ids_insp)))
 
     return ResultadoAvaliacao(
         recomendacao_id=f"REC-VER-{rec_seq:03d}",
@@ -410,7 +495,7 @@ def regressao_linear_simples(xs: list[float], ys: list[float]) -> tuple[float, f
 
 
 def executar_bateria_independente() -> tuple[int, int]:
-    """Executa 16 verificacoes independentes de cenarios, fronteiras e contraexemplos."""
+    """Executa 19 verificacoes independentes de cenarios, fronteiras e contraexemplos."""
     ativos = [
         {
             "ativo_id": "CFTV-SIM-01",
@@ -453,13 +538,13 @@ def executar_bateria_independente() -> tuple[int, int]:
     erros_cad = [e for a in ativos for e in validar_ativo(a)]
     registrar("01_cadastro_3_ativos_validos", len(erros_cad) == 0, f"erros={erros_cad}")
 
-    # 2. Cenarios principais em 30/11/2026 10:00 -03:00 (CFTV=100, PMV=76, SAT=10)
-    t_eval = "2026-11-30T10:00:00-03:00"
+    # 2-4. Cenarios principais em 30/11/2026 10:05 -03:00 (todos registrados ate 10:03)
+    t_eval = "2026-11-30T10:05:00-03:00"
     ev_cftv = {
-        "evento_id": "EV-CFTV-1000",
+        "evento_id": "CFTV-TEL-1000",
         "ativo_id": "CFTV-SIM-01",
         "data_hora": "2026-11-30T10:00:00-03:00",
-        "registrado_em": "2026-11-30T10:00:10-03:00",
+        "registrado_em": "2026-11-30T10:02:00-03:00",
         "tipo_evento": "telemetria",
         "origem": "simulacao_cma",
         "estado_operacional": "operante",
@@ -471,10 +556,10 @@ def executar_bateria_independente() -> tuple[int, int]:
         "descricao": "Operacao nominal.",
     }
     ev_pmv = {
-        "evento_id": "EV-PMV-1000",
+        "evento_id": "PMV-TEL-1000",
         "ativo_id": "PMV-SIM-01",
         "data_hora": "2026-11-30T10:00:00-03:00",
-        "registrado_em": "2026-11-30T10:00:12-03:00",
+        "registrado_em": "2026-11-30T10:02:00-03:00",
         "tipo_evento": "telemetria",
         "origem": "simulacao_cma",
         "estado_operacional": "degradado",
@@ -483,13 +568,13 @@ def executar_bateria_independente() -> tuple[int, int]:
         "verificacoes_validas": "10",
         "verificacoes_falhas": "3",
         "codigo_evento": "",
-        "descricao": "Degradacao moderada de modulos LED.",
+        "descricao": "Degradacao moderada de legibilidade.",
     }
     ev_sat = {
-        "evento_id": "EV-SAT-1000",
+        "evento_id": "SAT-TEL-1000",
         "ativo_id": "SAT-SIM-01",
         "data_hora": "2026-11-30T10:00:00-03:00",
-        "registrado_em": "2026-11-30T10:00:15-03:00",
+        "registrado_em": "2026-11-30T10:02:00-03:00",
         "tipo_evento": "telemetria",
         "origem": "simulacao_cma",
         "estado_operacional": "indisponivel",
@@ -501,11 +586,26 @@ def executar_bateria_independente() -> tuple[int, int]:
         "descricao": "Perda severa de deteccao de faixas.",
     }
     ev_sat_alarme = {
-        "evento_id": "EV-SAT-ALM-1",
+        "evento_id": "SAT-ALR-1000",
         "ativo_id": "SAT-SIM-01",
-        "data_hora": "2026-11-30T09:50:00-03:00",
-        "registrado_em": "2026-11-30T09:50:05-03:00",
+        "data_hora": "2026-11-30T10:00:00-03:00",
+        "registrado_em": "2026-11-30T10:01:00-03:00",
         "tipo_evento": "alarme",
+        "origem": "simulacao_cma",
+        "estado_operacional": "",
+        "indisponibilidade_min": "",
+        "verificacoes_previstas": "",
+        "verificacoes_validas": "",
+        "verificacoes_falhas": "",
+        "codigo_evento": "SAT_SEM_LEITURA",
+        "descricao": "Alarme unico do coletor.",
+    }
+    ev_sat_insp = {
+        "evento_id": "SAT-INSP-1000",
+        "ativo_id": "SAT-SIM-01",
+        "data_hora": "2026-11-30T10:00:00-03:00",
+        "registrado_em": "2026-11-30T10:03:00-03:00",
+        "tipo_evento": "inspecao",
         "origem": "simulacao_cma",
         "estado_operacional": "indisponivel",
         "indisponibilidade_min": "",
@@ -513,11 +613,12 @@ def executar_bateria_independente() -> tuple[int, int]:
         "verificacoes_validas": "",
         "verificacoes_falhas": "",
         "codigo_evento": "FALHA_FUNCIONAL_CONFIRMADA",
-        "descricao": "Unico alarme de falha de deteccao em pista.",
+        "descricao": "Passagem de teste sem registro local com canal ativo.",
     }
+
     r_cftv = avaliar_ativo(ativos_por_id["CFTV-SIM-01"], [ev_cftv], t_eval, 1)
     r_pmv = avaliar_ativo(ativos_por_id["PMV-SIM-01"], [ev_pmv], t_eval, 2)
-    r_sat = avaliar_ativo(ativos_por_id["SAT-SIM-01"], [ev_sat, ev_sat_alarme], t_eval, 3)
+    r_sat = avaliar_ativo(ativos_por_id["SAT-SIM-01"], [ev_sat, ev_sat_alarme, ev_sat_insp], t_eval, 3)
 
     registrar(
         "02_cenario_normal_CFTV_H100",
@@ -535,20 +636,20 @@ def executar_bateria_independente() -> tuple[int, int]:
         f"H={r_sat.indice_saude}, cond={r_sat.condicao}, prio={r_sat.prioridade}",
     )
 
-    # 5. Cobertura 10/10 vs 9/10 (PMV 11:00 incompleta preserva historico 10:00 sem promover)
-    ev_pmv_1100_inc = {
+    # 5. Cobertura 9/10 (fronteira sintetica separada) anula H e preserva ultimo valido historico
+    ev_pmv_9_10 = {
         **ev_pmv,
-        "evento_id": "EV-PMV-1100",
+        "evento_id": "PMV-TEL-1100-9DE10",
         "data_hora": "2026-11-30T11:00:00-03:00",
-        "registrado_em": "2026-11-30T11:00:10-03:00",
+        "registrado_em": "2026-11-30T11:02:00-03:00",
         "verificacoes_validas": "9",
         "verificacoes_falhas": "0",
         "indisponibilidade_min": "0",
     }
     r_pmv_inc = avaliar_ativo(
         ativos_por_id["PMV-SIM-01"],
-        [ev_pmv, ev_pmv_1100_inc],
-        "2026-11-30T11:00:00-03:00",
+        [ev_pmv, ev_pmv_9_10],
+        "2026-11-30T11:05:00-03:00",
         4,
     )
     registrar(
@@ -561,17 +662,24 @@ def executar_bateria_independente() -> tuple[int, int]:
         f"H={r_pmv_inc.indice_saude}, qual={r_pmv_inc.qualidade_dado}, hist={r_pmv_inc.ultimo_valido_historico}",
     )
 
-    # 6. Ausencia total 0/10 com indisponibilidade em branco (sem ZeroDivisionError nem H=100)
-    ev_zero = {
-        **ev_cftv,
-        "evento_id": "EV-CFTV-ZERO",
+    # 6. Ausencia total 0/10 (caso PMV-TEL-1100: indisponibilidade e falhas vazios) sem divisao por zero
+    ev_pmv_1100_real = {
+        **ev_pmv,
+        "evento_id": "PMV-TEL-1100",
+        "data_hora": "2026-11-30T11:00:00-03:00",
+        "registrado_em": "2026-11-30T11:02:00-03:00",
         "estado_operacional": "desconhecido",
         "indisponibilidade_min": "",
         "verificacoes_validas": "0",
-        "verificacoes_falhas": "0",
-        "codigo_evento": "PERDA_COMUNICACAO",
+        "verificacoes_falhas": "",
+        "codigo_evento": "CANAL_SEM_RESPOSTA",
     }
-    r_zero = avaliar_ativo(ativos_por_id["CFTV-SIM-01"], [ev_zero], t_eval, 5)
+    r_zero = avaliar_ativo(
+        ativos_por_id["PMV-SIM-01"],
+        [ev_pmv, ev_pmv_1100_real],
+        "2026-11-30T11:05:00-03:00",
+        5,
+    )
     registrar(
         "06_ausencia_0_de_10_sem_divisao_zero",
         r_zero.indice_saude is None
@@ -606,40 +714,46 @@ def executar_bateria_independente() -> tuple[int, int]:
         "80.0->normal, 79.99->atencao, 50.0->atencao, 49.99->critica",
     )
 
-    # 9. FALHA_FUNCIONAL_CONFIRMADA prevalece mesmo com H nulo (9/10)
-    ev_prova = {
-        **ev_sat_alarme,
-        "evento_id": "EV-PMV-PROVA",
+    # 9. Inspecao independente atual prevalece mesmo com H nulo, H normal ou sem telemetria
+    ev_insp_pmv = {
+        **ev_sat_insp,
+        "evento_id": "PMV-INSP-1055",
         "ativo_id": "PMV-SIM-01",
         "data_hora": "2026-11-30T10:55:00-03:00",
-        "registrado_em": "2026-11-30T10:55:05-03:00",
-        "codigo_evento": "FALHA_FUNCIONAL_CONFIRMADA",
-        "descricao": "Teste de exibicao em campo falhou; painel apagado.",
+        "registrado_em": "2026-11-30T10:56:00-03:00",
     }
-    r_prova = avaliar_ativo(
-        ativos_por_id["PMV-SIM-01"],
-        [ev_pmv_1100_inc, ev_prova],
-        "2026-11-30T11:00:00-03:00",
-        8,
-    )
+    r_insp_h_nulo = avaliar_ativo(ativos_por_id["PMV-SIM-01"], [ev_pmv_9_10, ev_insp_pmv], "2026-11-30T11:05:00-03:00", 8)
+    ev_insp_cftv = {
+        **ev_sat_insp,
+        "evento_id": "CFTV-INSP-1000",
+        "ativo_id": "CFTV-SIM-01",
+        "data_hora": "2026-11-30T10:00:00-03:00",
+        "registrado_em": "2026-11-30T10:03:00-03:00",
+    }
+    r_insp_h_normal = avaliar_ativo(ativos_por_id["CFTV-SIM-01"], [ev_cftv, ev_insp_cftv], t_eval, 9)
+    r_insp_sem_tel = avaliar_ativo(ativos_por_id["CFTV-SIM-01"], [ev_insp_cftv], t_eval, 10)
     registrar(
-        "09_falha_funcional_confirmada_prevalece_sobre_H_nulo",
-        r_prova.indice_saude is None and r_prova.condicao == "critica" and r_prova.prioridade == "priorizar_atendimento",
-        f"H={r_prova.indice_saude}, cond={r_prova.condicao}, prio={r_prova.prioridade}",
+        "09_inspecao_funcional_prevalece_H_nulo_H_normal_e_sem_tel",
+        r_insp_h_nulo.condicao == "critica"
+        and r_insp_h_normal.condicao == "critica"
+        and r_insp_h_normal.indice_saude == 100.0
+        and r_insp_sem_tel.condicao == "critica"
+        and r_insp_sem_tel.indice_saude is None,
+        f"H_nulo={r_insp_h_nulo.condicao}, H_normal={r_insp_h_normal.condicao}, sem_tel={r_insp_sem_tel.condicao}",
     )
 
     # 10. Multiplos alarmes informativos sem degradacao nao derrubam H=100
     alarmes_info = [
         {
             **ev_sat_alarme,
-            "evento_id": f"EV-CFTV-INFO-{i}",
+            "evento_id": f"CFTV-ALR-INFO-{i}",
             "ativo_id": "CFTV-SIM-01",
             "codigo_evento": "INFO_RECONEXAO_BREVE",
             "descricao": "Evento informativo sem perda funcional.",
         }
         for i in range(1, 6)
     ]
-    r_info = avaliar_ativo(ativos_por_id["CFTV-SIM-01"], [ev_cftv, *alarmes_info], t_eval, 9)
+    r_info = avaliar_ativo(ativos_por_id["CFTV-SIM-01"], [ev_cftv, *alarmes_info], t_eval, 11)
     registrar(
         "10_multiplos_alarmes_informativos_nao_inflam_risco",
         r_info.indice_saude == 100.0 and r_info.condicao == "normal",
@@ -649,27 +763,27 @@ def executar_bateria_independente() -> tuple[int, int]:
     # 11. Reprocessamento fora de ordem: evento antigo registrado depois nao sobrescreve janela atual
     ev_tardio = {
         **ev_cftv,
-        "evento_id": "EV-CFTV-0900-TARDIO",
+        "evento_id": "CFTV-TEL-0900-TARDIO",
         "data_hora": "2026-11-30T09:00:00-03:00",
-        "registrado_em": "2026-11-30T10:05:00-03:00",
+        "registrado_em": "2026-11-30T10:04:00-03:00",
         "indisponibilidade_min": "30",
         "verificacoes_falhas": "5",
     }
-    r_reproc = avaliar_ativo(ativos_por_id["CFTV-SIM-01"], [ev_cftv, ev_tardio], "2026-11-30T10:10:00-03:00", 10)
+    r_reproc = avaliar_ativo(ativos_por_id["CFTV-SIM-01"], [ev_cftv, ev_tardio], t_eval, 12)
     registrar(
         "11_reprocessamento_fora_de_ordem_preserva_janela_atual",
-        r_reproc.evento_ids_base == ("EV-CFTV-1000",) and r_reproc.indice_saude == 100.0,
+        r_reproc.evento_ids_base == ("CFTV-TEL-1000",) and r_reproc.indice_saude == 100.0,
         f"base={r_reproc.evento_ids_base}, H={r_reproc.indice_saude}",
     )
 
     # 12. Desempate de mesma condicao (H=76) com criticidades distintas (PMV alta vs CFTV media)
     ev_cftv_76 = {
         **ev_cftv,
-        "evento_id": "EV-CFTV-H76",
+        "evento_id": "CFTV-TEL-0900",
         "indisponibilidade_min": "12",
         "verificacoes_falhas": "3",
     }
-    r_cftv_76 = avaliar_ativo(ativos_por_id["CFTV-SIM-01"], [ev_cftv_76], t_eval, 11)
+    r_cftv_76 = avaliar_ativo(ativos_por_id["CFTV-SIM-01"], [ev_cftv_76], t_eval, 13)
     ord_desempate = ordenar_recomendacoes([r_cftv_76, r_pmv])
     registrar(
         "12_desempate_mesmo_H76_prioriza_criticidade_alta",
@@ -718,6 +832,37 @@ def executar_bateria_independente() -> tuple[int, int]:
         f"fila={[r.ativo_id for r in fila]}",
     )
 
+    # 17. Sem vazamento de futuro: recorte as 10:05 ignora evento registrado as 11:02
+    r_sem_futuro = avaliar_ativo(ativos_por_id["PMV-SIM-01"], [ev_pmv, ev_pmv_1100_real], t_eval, 14)
+    registrar(
+        "17_recorte_10h05_ignora_evento_futuro_11h00",
+        r_sem_futuro.evento_ids_base == ("PMV-TEL-1000",) and r_sem_futuro.indice_saude == 76.0,
+        f"base={r_sem_futuro.evento_ids_base}, H={r_sem_futuro.indice_saude}",
+    )
+
+    # 18. Deteccao de colisao de janela (ativo_id, data_hora) na telemetria
+    ev_dup_janela = {**ev_cftv, "evento_id": "CFTV-TEL-1000-DUP"}
+    erros_colisao = validar_unicidade_janelas([ev_cftv, ev_dup_janela])
+    registrar(
+        "18_deteccao_colisao_chave_janela_telemetria",
+        len(erros_colisao) == 1,
+        f"erros_colisao={erros_colisao}",
+    )
+
+    # 19. Inspecao antiga (> 60 min) ou ainda nao registrada nao dispara critica
+    ev_insp_antiga = {
+        **ev_insp_cftv,
+        "evento_id": "CFTV-INSP-0800",
+        "data_hora": "2026-11-30T08:00:00-03:00",
+        "registrado_em": "2026-11-30T08:03:00-03:00",
+    }
+    r_insp_antiga = avaliar_ativo(ativos_por_id["CFTV-SIM-01"], [ev_cftv, ev_insp_antiga], t_eval, 15)
+    registrar(
+        "19_inspecao_fora_da_janela_60m_nao_prevalece",
+        r_insp_antiga.condicao == "normal" and r_insp_antiga.indice_saude == 100.0,
+        f"cond={r_insp_antiga.condicao}, H={r_insp_antiga.indice_saude}",
+    )
+
     aprovados = sum(1 for _, ok, _ in checks)
     print("=== BATERIA INDEPENDENTE DE VERIFICACAO (DAVI / ANTIGRAVITY) ===")
     for nome, ok, detalhe in checks:
@@ -728,23 +873,20 @@ def executar_bateria_independente() -> tuple[int, int]:
 
 
 def auditar_diretorio_dados(dados_dir: Path) -> int:
-    """Audita arquivos reais dados/ativos_simulados.csv e dados/historico_simulado.csv."""
+    """Audita arquivos reais dados/ativos_simulados.csv e dados/historico_simulado.csv com csv.reader estrito."""
     ativos_path = dados_dir / "ativos_simulados.csv"
     hist_path = dados_dir / "historico_simulado.csv"
     if not ativos_path.exists() or not hist_path.exists():
         print(f"[INFO] Arquivos reais ainda nao presentes em {dados_dir}; auditoria de arquivos pulada.")
         return 0
 
-    with ativos_path.open(encoding="utf-8", newline="") as f:
-        ativos = list(csv.DictReader(f))
-    with hist_path.open(encoding="utf-8", newline="") as f:
-        eventos = list(csv.DictReader(f))
+    ativos, erros_totais = ler_csv_estrito(ativos_path, CABECALHO_ATIVOS)
+    eventos, erros_hist_csv = ler_csv_estrito(hist_path, CABECALHO_HISTORICO)
+    erros_totais.extend(erros_hist_csv)
 
     ativos_por_id: dict[str, dict[str, Any]] = {}
-    erros_totais: list[str] = []
     for idx, a in enumerate(ativos, start=2):
-        erros = validar_ativo(a)
-        for e in erros:
+        for e in validar_ativo(a):
             erros_totais.append(f"ativos_simulados.csv linha {idx}: {e}")
         aid = a.get("ativo_id", "")
         if aid in ativos_por_id:
@@ -753,18 +895,37 @@ def auditar_diretorio_dados(dados_dir: Path) -> int:
 
     eventos_vistos: set[str] = set()
     for idx, ev in enumerate(eventos, start=2):
-        erros = validar_evento(ev, ativos_por_id)
-        for e in erros:
+        for e in validar_evento(ev, ativos_por_id):
             erros_totais.append(f"historico_simulado.csv linha {idx}: {e}")
         eid = ev.get("evento_id", "")
         if eid in eventos_vistos:
             erros_totais.append(f"historico_simulado.csv linha {idx}: evento_id duplicado {eid!r}")
         eventos_vistos.add(eid)
 
-    print(f"\n=== AUDITORIA DE ARQUIVOS REAIS EM {dados_dir} ===")
-    print(f"Ativos lidos: {len(ativos)} | Eventos lidos: {len(eventos)} | Erros: {len(erros_totais)}")
+    erros_totais.extend(validar_unicidade_janelas(eventos))
+
+    print(f"\n=== AUDITORIA ESTRITA DE ARQUIVOS REAIS EM {dados_dir} ===")
+    print(
+        f"Ativos: {len(ativos)}x{len(CABECALHO_ATIVOS)} | "
+        f"Eventos: {len(eventos)}x{len(CABECALHO_HISTORICO)} | "
+        f"Erros: {len(erros_totais)}"
+    )
     for erro in erros_totais:
         print(f"  - {erro}")
+
+    if not erros_totais:
+        print("\n=== AVALIACAO DOS ARQUIVOS REAIS NOS RECORTES 10:05 E 11:05 (-03:00) ===")
+        for recorte in ("2026-11-30T10:05:00-03:00", "2026-11-30T11:05:00-03:00"):
+            resultados = [
+                avaliar_ativo(a, [e for e in eventos if e["ativo_id"] == a["ativo_id"]], recorte, idx)
+                for idx, a in enumerate(ativos, start=1)
+            ]
+            print(f"Recorte {recorte}:")
+            for r in ordenar_recomendacoes(resultados):
+                print(
+                    f"  - {r.ativo_id}: qual={r.qualidade_dado}, H={r.indice_saude}, "
+                    f"cond={r.condicao}, prio={r.prioridade}, base={r.evento_ids_base}"
+                )
     return 1 if erros_totais else 0
 
 
@@ -774,7 +935,7 @@ def main() -> int:
         "--dados-dir",
         type=Path,
         default=None,
-        help="Diretorio contendo ativos_simulados.csv e historico_simulado.csv para auditoria.",
+        help="Diretorio contendo ativos_simulados.csv e historico_simulado.csv para auditoria estrita.",
     )
     args = parser.parse_args()
 

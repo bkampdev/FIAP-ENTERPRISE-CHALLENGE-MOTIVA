@@ -12,7 +12,7 @@ O contrato abaixo foi negociado diretamente por mensagens ORCA entre todas as fr
 
 | Frente / Par | Mensagens ORCA | Decisão técnica registrada |
 |---|---|---|
-| Davi (Codex — produção `#4/#6/#13`) | `msg_4c8fbfbbb794` → `msg_b313c0ce4d5d` → `msg_85a83874b26f` | Três ativos fictícios na rodovia `SIM-01` (`CFTV-SIM-01`, `PMV-SIM-01`, `SAT-SIM-01`), sem coordenadas GPS. Arquivos `dados/ativos_simulados.csv` e `dados/historico_simulado.csv`, dicionário em `docs/pesquisa/dados.md`, `rodovia_simulada` explícita e `origem=simulacao_cma`. Janelas de 60 min (10 verificações previstas) em `30/11/2026 -03:00` (principais às `10:00`; `PMV-SIM-01` com janela incompleta às `11:00`). Estado corrente é observação atual, sem promover o último válido histórico. |
+| Davi (Codex — produção `#4/#6/#13`) | `msg_4c8fbfbbb794` → `msg_b313c0ce4d5d` → `msg_85a83874b26f` → `msg_f341bde5759c` → `msg_1459c7ee96c0` → `msg_9e18ac6cae6b` | Três ativos fictícios na rodovia `SIM-01` (`CFTV-SIM-01`, `PMV-SIM-01`, `SAT-SIM-01`), sem coordenadas GPS. Arquivos `dados/ativos_simulados.csv` (`3×8`) e `dados/historico_simulado.csv` (`10×13`), dicionário em `docs/pesquisa/dados.md`, `rodovia_simulada` explícita e `origem=simulacao_cma`. Domínio de `tipo_evento` atualizado para `{telemetria, alarme, manutencao, inspecao}`. Janelas principais às `10:00` (`30/11/2026 -03:00`); `PMV-TEL-1100` às `11:00` com `0/10` e `indisponibilidade_min`/`verificacoes_falhas` em branco (`CANAL_SEM_RESPOSTA`), ficando `9/10` como fronteira separada na bateria de testes. Estado corrente é observação atual, sem promover o último válido histórico. |
 | Eduardo (Codex — `#5/#8/#11`) | `msg_a1f3675d6ecb` → `msg_6ed03bf4b24c` | Fórmula do índice de saúde $H$ com pesos 0,6 (indisponibilidade) e 0,4 (falhas funcionais), resultados `100 / 76 / 10`. Cobertura completa `10/10` e idade $\le 60\text{ min}$ obrigatórias (`9/10` ou `60:01` anula $H$). Tendência em 3 janelas consecutivas de `PMV-SIM-01` (`08:00/09:00/10:00` com $H = 94, 86, 76$). Desempate de condição igual usando janela histórica de `CFTV-SIM-01` ($H=76$, criticidade média) contra `PMV-SIM-01` ($H=76$, criticidade alta), sem criar quarto ativo. |
 | Lorenzo (Codex — `#2/#7/#12`) | `msg_943aa9b5447d` → `msg_ab719940db4c` | Tipos `CFTV`, `PMV`, `SAT` alinhados com `#2`. Cortes sobre $H$ **sem arredondamento**: `normal` ($\ge 80$), `atencao` ($[50, 80)$), `critica` ($< 50$). Cobertura `< 10/10` ou idade $> 60\text{ min}$ invalida $H$. Código transversal `FALHA_FUNCIONAL_CONFIRMADA` (com teste e resultado em `descricao`) prevalece determinando `critica` mesmo com $H$ nulo; `PERDA_COMUNICACAO` isolada gera evidência insuficiente (`indeterminada`). |
 | Guilherme (Codex — `#1/#9/#15`) | `msg_e9145fe000e7` → `msg_b6155ec09051` | Fluxo e campos de rastreio compatíveis com aprofundamentos `2A/C` e `3A/C`. Recomendação inclui `recomendacao_id`, `risco`, `acao` e referência separada ao registro de decisão humana (`decisao_humana_id`). Confirmado uso de CSV em conjunto com Davi-Codex para manter uma única fonte documental. |
@@ -42,11 +42,13 @@ Para evitar confusão entre observação bruta, lacuna de telemetria, severidade
 
 ### 2.2 Invariantes verificadas na ingestão
 
-1. **Chaves e integridade referencial:** `ativo_id` único no cadastro; todo `evento.ativo_id` deve existir no cadastro; `evento_id` único no histórico.
-2. **Temporalidade RFC 3339:** `data_hora` (encerramento da janela de 60 min) e `registrado_em` (ingestão no CMA) exigem fuso/offset explícito (ex.: `-03:00`), com `registrado_em >= data_hora`.
-3. **Invariantes numéricas da janela:** $0 \le \text{indisponibilidade\_min} \le 60$, $\text{verificacoes\_previstas} > 0$, $0 \le \text{verificacoes\_falhas} \le \text{verificacoes\_validas} \le \text{verificacoes\_previstas}$.
-4. **Ausência ≠ Zero:** campo vazio (`""` / `None`) significa *não observado*; `0` significa *zero observado*. Com `verificacoes_validas == 0`, a razão `falhas / validas` **não é avaliada** (evita `0/0 = NaN` ou `ZeroDivisionError`), retornando `qualidade_dado = "ausente"` e `indice_saude = null`.
-5. **Segurança e dados sintéticos:** `origem == "simulacao_cma"`, `rodovia_simulada == "SIM-01"`, rejeição automática de campos de geolocalização real (`latitude`, `longitude`, `lat`, `lon`, `gps`).
+1. **Esquema e largura estrita (CSV):** leitura com `csv.reader` exigindo cabeçalho exato e largura uniforme em todas as linhas (`8` colunas no cadastro, `13` no histórico), detectando campos vazios omitidos.
+2. **Chaves, colisão de janela e integridade referencial:** `ativo_id` único no cadastro; todo `evento.ativo_id` deve existir no cadastro; `evento_id` único no histórico; unicidade da chave `(ativo_id, data_hora)` para eventos de `telemetria`.
+3. **Temporalidade RFC 3339 e corte sem vazamento de futuro:** `data_hora` (encerramento da janela de 60 min) e `registrado_em` (ingestão no CMA) exigem fuso/offset explícito (ex.: `-03:00`), com `registrado_em >= data_hora`. Avaliações no recorte `avaliado_em` ignoram eventos com `registrado_em > avaliado_em` ou `data_hora > avaliado_em`.
+4. **Invariantes numéricas da janela:** $0 \le \text{indisponibilidade\_min} \le 60$, $\text{verificacoes\_previstas} > 0$, $0 \le \text{verificacoes\_falhas} \le \text{verificacoes\_validas} \le \text{verificacoes\_previstas}$.
+5. **Ausência ≠ Zero:** campo vazio (`""` / `None`) significa *não observado*; `0` significa *zero observado*. Com `verificacoes_validas == 0`, a razão `falhas / validas` **não é avaliada** (evita `0/0 = NaN` ou `ZeroDivisionError`), retornando `qualidade_dado = "ausente"` e `indice_saude = null`.
+6. **Precedência de inspeção funcional independente:** um evento `tipo_evento == "inspecao"` com `estado_operacional == "indisponivel"`, `codigo_evento == "FALHA_FUNCIONAL_CONFIRMADA"`, idade entre `0` e `60 min` inclusive e chegada conhecida no recorte (`registrado_em <= avaliado_em`) determina `condicao = "critica"` mesmo quando $H$ é normal, nulo ou ausente.
+7. **Segurança e dados sintéticos:** `origem == "simulacao_cma"`, `rodovia_simulada == "SIM-01"`, rejeição automática de campos de geolocalização real (`latitude`, `longitude`, `lat`, `lon`, `gps`).
 
 ### 2.3 Estruturas de dados, busca e ordenação
 
@@ -96,36 +98,43 @@ Comparando a janela histórica de `CFTV-SIM-01` com $H=76{,}0$ (`atencao`, criti
 
 ---
 
-## 4. Bateria Reproduzível de Fronteiras e Contraexemplos
+## 4. Bateria Reproduzível de Fronteiras, Contraexemplos e Auditoria Real
 
-O script independente [`scripts/verificacao/davi/verificar_contrato.py`](../../scripts/verificacao/davi/verificar_contrato.py) (apenas biblioteca padrão do Python 3) executa 16 verificações determinísticas e, quando apontado para `--dados-dir dados`, audita também os arquivos reais produzidos pelo par.
+O script independente [`scripts/verificacao/davi/verificar_contrato.py`](../../scripts/verificacao/davi/verificar_contrato.py) (apenas biblioteca padrão do Python 3) executa **19 verificações determinísticas** e, quando apontado para `--dados-dir`, audita os arquivos reais com `csv.reader` estrito (cabeçalho, largura, invariantes, colisão de janela e avaliação nos recortes `10:05` e `11:05`).
 
-**Comando executado em `01/12/2026`:**
+**Execução em `01/12/2026` (após incorporação dos achados da revisão cruzada com Davi-Codex em `msg_9e18ac6cae6b`):**
 
 ```sh
 python3 scripts/verificacao/davi/verificar_contrato.py --dados-dir dados
 ```
 
-**Resumo observado:** `16/16 verificacoes aprovadas.` (arquivos de produção em `dados/` ainda não mesclados nesta branch; serão auditados assim que a PR do par estiver disponível).
+**Resultados observados:**
+- **Bateria independente:** `19/19 verificacoes aprovadas.`
+- **Auditoria estrita nos CSVs do par (`ativos_simulados.csv` e `historico_simulado.csv`):** `Ativos: 3x8 | Eventos: 10x13 | Erros: 0`.
+  - Recorte `2026-11-30T10:05:00-03:00`: `SAT-SIM-01` (`H=10.0`, `critica`, `priorizar_atendimento`, base `SAT-TEL-1000` + `SAT-INSP-1000`), `PMV-SIM-01` (`H=76.0`, `atencao`, `programar_manutencao`, base `PMV-TEL-1000`), `CFTV-SIM-01` (`H=100.0`, `normal`, `monitorar`, base `CFTV-TEL-1000`).
+  - Recorte `2026-11-30T11:05:00-03:00`: `PMV-SIM-01` (`qual=ausente`, `H=None`, `indeterminada`, base `PMV-TEL-1100`), `SAT-SIM-01` e `CFTV-SIM-01` (`qual=desatualizada`, `H=None`, `indeterminada`).
 
 | # | Caso verificado | Entrada principal | Resultado esperado | Resultado obtido |
 |---:|---|---|---|---|
 | 01 | Cadastro dos 3 ativos | `CFTV-SIM-01`, `PMV-SIM-01`, `SAT-SIM-01` | 0 erros de esquema/domínio | `PASS` (`erros=[]`) |
-| 02 | Cenário normal (`CFTV-SIM-01`) | `indisp=0`, `0/10/10` às `10:00` | `H=100.0`, `normal`, `monitorar` | `PASS` |
-| 03 | Cenário atenção (`PMV-SIM-01`) | `indisp=12`, `3/10/10` às `10:00` | `H=76.0`, `atencao`, `programar_manutencao` | `PASS` |
-| 04 | Cenário crítico (`SAT-SIM-01`) | `indisp=54`, `9/10/10`, 1 alarme | `H=10.0`, `critica`, `priorizar_atendimento` | `PASS` |
-| 05 | Fronteira cobertura `9/10` (`PMV 11:00`) | `indisp=0`, `0/9/10` às `11:00` | `H=None`, `incompleta`, `indeterminada`, histórico `H=76.0` preservado sem promoção | `PASS` |
-| 06 | Ausência total `0/10` | `indisp=""`, `0/0/10`, `PERDA_COMUNICACAO` | `H=None`, `ausente`, `indeterminada` (sem `ZeroDivisionError`/`NaN`) | `PASS` |
+| 02 | Cenário normal (`CFTV-SIM-01`) | `indisp=0`, `0/10/10` às `10:00` (recorte `10:05`) | `H=100.0`, `normal`, `monitorar` | `PASS` |
+| 03 | Cenário atenção (`PMV-SIM-01`) | `indisp=12`, `3/10/10` às `10:00` (recorte `10:05`) | `H=76.0`, `atencao`, `programar_manutencao` | `PASS` |
+| 04 | Cenário crítico (`SAT-SIM-01`) | `indisp=54`, `9/10/10`, 1 alarme + inspeção | `H=10.0`, `critica`, `priorizar_atendimento` | `PASS` |
+| 05 | Fronteira cobertura `9/10` (teste separado) | `indisp=0`, `0/9/10` às `11:00` | `H=None`, `incompleta`, `indeterminada`, histórico `H=76.0` preservado sem promoção | `PASS` |
+| 06 | Ausência total `0/10` (`PMV-TEL-1100`) | `indisp=""`, `falhas=""`, `0/10`, `CANAL_SEM_RESPOSTA` | `H=None`, `ausente`, `indeterminada` (sem `ZeroDivisionError`/`NaN`) | `PASS` |
 | 07 | Fronteira atualidade `60:00` vs `60:01` | Avaliação às `11:00:00` vs `11:00:01` | `60:00` → `valida` (`H=100.0`); `60:01` → `desatualizada` (`H=None`) | `PASS` |
 | 08 | Cortes sem arredondamento | `H=80.0`, `79.99`, `50.0`, `49.99` | `normal`, `atencao`, `atencao`, `critica` | `PASS` |
-| 09 | Prova funcional com `H` nulo | Janela `9/10` + `FALHA_FUNCIONAL_CONFIRMADA` atual | `H=None`, `critica`, `priorizar_atendimento` | `PASS` |
+| 09 | Precedência de inspeção funcional | `tipo_evento=inspecao` + `FALHA_FUNCIONAL_CONFIRMADA` sobre `H` nulo, `H=100` e sem telemetria | `critica` nos três cenários | `PASS` |
 | 10 | Múltiplos alarmes informativos | `H=100.0` + 5 alarmes `INFO_RECONEXAO_BREVE` | `H=100.0`, `normal` (alarmes não inflam índice) | `PASS` |
-| 11 | Reprocessamento fora de ordem | Evento `09:00` (`H=50`) registrado às `10:05` após `10:00` (`H=100`) | Mantém `EV-CFTV-1000` (`H=100.0`) como estado atual | `PASS` |
+| 11 | Reprocessamento fora de ordem | Evento `09:00` (`H=50`) registrado às `10:04` após `10:00` (`H=100`) | Mantém `CFTV-TEL-1000` (`H=100.0`) como estado atual | `PASS` |
 | 12 | Desempate de criticidade | `CFTV` (`H=76`, `media`) vs `PMV` (`H=76`, `alta`) | Ordem: `['PMV-SIM-01', 'CFTV-SIM-01']` | `PASS` |
 | 13 | Tendência linear `PMV-SIM-01` | `(0, 94), (1, 86), (2, 76)` | $a=-9{,}0$, $b=94{,}3333$, $\hat{H}(3)=67{,}33$ | `PASS` |
 | 14 | Invariantes violadas | `falhas>validas`, `validas>prev`, `indisp=61/-1`, sem offset, ID inexistente | Todos os 6 registros rejeitados | `PASS` |
 | 15 | Rejeição de GPS real | Cadastro com `latitude`/`longitude` | Rejeitado na validação do contrato sintético | `PASS` |
 | 16 | Ordenação global determinística | Os 3 ativos principais juntos | Fila: `['SAT-SIM-01', 'PMV-SIM-01', 'CFTV-SIM-01']` | `PASS` |
+| 17 | Recorte sem vazamento de futuro | Avaliação às `10:05` com `PMV-TEL-1100` (`registrado_em=11:02`) presente no histórico | Ignora `11:00` e avalia `PMV-TEL-1000` (`H=76.0`) | `PASS` |
+| 18 | Colisão de chave de janela | Duas telemetrias para `CFTV-SIM-01` em `10:00` | Colisão detectada explicitamente | `PASS` |
+| 19 | Inspeção fora da janela de 60 min | Inspeção às `08:00` avaliada às `10:05` | Não prevalece sobre `H=100.0` atual | `PASS` |
 
 ---
 
