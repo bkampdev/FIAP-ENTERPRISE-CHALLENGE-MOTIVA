@@ -28,7 +28,8 @@ H = 100 − (0,60 × D + 0,40 × F_pct)
 ## Elegibilidade e qualidade da janela
 
 - Calcular H quando a janela mais recente tem duração de 60 min, campos válidos e `V = N = 10`. Para uso como índice atual, a avaliação deve ocorrer de 0 a 60 minutos após `data_hora`, inclusive, e o registro deve ter sido recebido até o instante da avaliação. Usar `registrado_em` para rastrear a chegada e `data_hora` para medir a idade.
-- Quando houver janela incompleta, campo ausente, valor fora do domínio, registro futuro ou idade acima de 60 minutos, emitir `H = null` e indicar o motivo. Uma janela completa recebida com atraso continua disponível para análise histórica. A última leitura válida pode aparecer com hora e idade, sem ocupar o lugar do índice atual. Zero observado permanece zero.
+- Quando houver janela incompleta, campo ausente, valor fora do domínio, registro futuro ou idade acima de 60 minutos, emitir `H = null` e indicar o motivo. Em `PMV-TEL-1100`, 0 de 10 verificações válidas e duração e falhas em branco indicam perda de observabilidade. Zero observado em um campo numérico permanece zero.
+- Se houver uma janela mais recente identificável colocada em quarentena devido a inconsistência, exibir o motivo e manter H atual nulo. Usar a última janela válida apenas no histórico, com hora e idade. Uma janela completa que chega depois de vencer continua disponível para análise histórica.
 - Campo obrigatório sem fonte aplicável a um novo tipo de ativo exige um perfil de medição próprio, com denominador e versão explícitos. A fórmula atual exige as duas entradas. Redistribuir o peso silenciosamente quebraria a comparação.
 
 ## Três cálculos reproduzíveis

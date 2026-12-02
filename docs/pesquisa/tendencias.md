@@ -4,7 +4,7 @@ O mesmo valor atual de H pode aparecer depois de uma queda contínua ou durante 
 
 ## Série elegível
 
-Usar as três últimas janelas horárias consecutivas do mesmo ativo, incluindo a mais recente, com 10 de 10 verificações válidas em cada janela, mesmo método de teste e mesma versão do índice. A janela mais recente precisa estar disponível e atual na avaliação. As anteriores entram como históricos datados. Uma lacuna, uma manutenção que altere o funcionamento, ou a mudança de método interrompe a série comparável. O ajuste é retomado após três novas janelas comparáveis. Não preencher lacunas com zero nem repetir o último índice.
+Usar as três últimas janelas horárias consecutivas do mesmo ativo, incluindo a mais recente, com 10 de 10 verificações válidas em cada janela, mesmo método de teste e mesma versão do índice. Usar somente registros recebidos até a avaliação. A janela mais recente precisa estar atual e as anteriores entram como históricos datados. Uma lacuna, uma manutenção que altere o funcionamento, ou a mudança de método interrompe a série comparável. O ajuste é retomado após três novas janelas comparáveis. Não preencher lacunas com zero nem repetir o último índice.
 
 ## Ajuste manual para PMV-SIM-01
 
