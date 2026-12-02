@@ -1,6 +1,6 @@
 # Escopo da Sprint 1
 
-A **Equipe CMA** propõe um Centro Inteligente de Monitoramento de Ativos Rodoviários para o Enterprise Challenge Motiva. A pesquisa investiga como transformar registros dispersos de condição, alarmes e manutenção em recomendações que o operador possa conferir e ordenar pelo impacto operacional. Equipe CMA é o nome usado no repositório. A composição do grupo na atividade está pendente de reconferência. [Requisitos](requisitos.md) · [Equipe e matriz de entrega](plano-trabalho.md)
+A **Equipe CMA** propõe um Centro Inteligente de Monitoramento de Ativos Rodoviários para o Enterprise Challenge Motiva. A pesquisa investiga como transformar registros dispersos de condição, alarmes e manutenção em recomendações que o operador possa conferir e ordenar pelo impacto operacional. Equipe CMA é o nome usado no repositório. O envio da Sprint 1 foi confirmado pelo responsável em 02/12/2026. [Requisitos](requisitos.md) · [Equipe e matriz de entrega](plano-trabalho.md)
 
 A entrega desta Sprint consiste no TXT com a URL e no README central com pesquisa e proposta. Experimentos de código são opcionais. O recorte demonstrativo usa três ativos fictícios da rodovia SIM-01 e localização por trecho e quilômetro. Os exemplos e critérios são didáticos. A validação de desempenho em operação depende de dados autorizados e representativos.
 

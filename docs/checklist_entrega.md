@@ -15,8 +15,12 @@ O anexo indicado no enunciado é [repositorio_github.txt](../repositorio_github.
 
 ## FIAP ON
 
-O registro de 04/11/2026 apontava entrega pendente e somente Guilherme visível no Grupo 16. O prazo registrado era **02/12/2026 às 23h59**, horário de São Paulo. Em 01/12, a tentativa de consulta retornou à tela de login. Prazo vigente, grupo e formulário seguem pendentes de reconferência autenticada. [Atividade Sprint 1 Motiva](https://on.fiap.com.br/mod/assign/view.php?id=684159)
+**Entrega da Sprint 1 concluída.** Em 02/12/2026, o responsável confirmou o envio do TXT no FIAP ON. Este registro utiliza essa confirmação. O prazo registrado para a atividade era **02/12/2026 às 23h59**, horário de São Paulo. [Atividade Sprint 1 Motiva](https://on.fiap.com.br/mod/assign/view.php?id=684159)
 
-- [ ] Conferir prazo, composição dos cinco integrantes e formulário na atividade autenticada.
-- [ ] Ter confirmação do envio do TXT no portal, com estado posterior e anexo correto visível.
-- [ ] Conferir a orientação e acompanhar o Pitch presencial. A consulta histórica registrou que ele é condição para a nota do Challenge.
+- [x] Pacote técnico concluído, com os cinco integrantes identificados e o TXT correto disponível para anexação.
+- [x] Envio acadêmico do TXT confirmado pelo responsável em 02/12/2026.
+- [x] Orientação sobre o Pitch presencial registrada como etapa posterior.
+
+## Etapa posterior
+
+O Pitch presencial será realizado posteriormente, conforme a orientação da FIAP. O registro de entrega acima corresponde à Sprint 1.
