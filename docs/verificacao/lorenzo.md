@@ -62,12 +62,14 @@ Ordem estrita de avaliação:
 1. **Sentinela de erro de sensor** (`leitura_bruta_sensor` em `{1001, 101}` conforme NTCIP 1204) → `dados_insuficientes` (`qualidade_dado = sentinela_erro`), ação `inspecionar_telemetria`, `requer_confirmacao_humana = True`.
 2. **Qualidade declarada ou tipo/domínio inválido** (`qualidade_dado` em `{ausente, incompleta, invalida}`, `indice_saude` nulo/não numérico/fora de `[0, 100]` ou `idade_telemetria_min` nulo/negativo) → `dados_insuficientes`, ação `inspecionar_telemetria`, `requer_confirmacao_humana = True`.
 3. **Atualidade expirada (TTL)** (`idade_telemetria_min > 60` ou `qualidade_dado == desatualizada`) → `dados_insuficientes`, ação `inspecionar_telemetria`, `requer_confirmacao_humana = True`.
-4. **Sobreposição por falha crítica ativa ou indisponibilidade** (`estado_operacional == indisponivel` ou `falha_critica_ativa == True` ou `alarmes_criticos > 0`) → `critica`, ação `encaminhar_priorizacao_critica`, `requer_confirmacao_humana = True`.
+4. **Sobreposição por falha crítica ativa, indisponibilidade ou divergência funcional severa** (`estado_operacional == indisponivel` ou `falha_critica_ativa == True` ou `mensagem_divergente_comandada == True` ou `alarmes_criticos > 0`) → `critica`, ação `encaminhar_priorizacao_critica`, `requer_confirmacao_humana = True`.
 5. **Faixas do índice de saúde (com telemetria válida e atual):**
    - `indice_saude < 45,0` → `critica` (exclusivo em 45,0);
    - `45,0 <= indice_saude < 75,0` ou `estado_operacional == degradado` → `atencao` (inclusivo em 45,0, exclusivo em 75,0);
    - `indice_saude >= 75,0` e `estado_operacional == operacional` → `normal` (inclusivo em 75,0).
-6. **Regra anti-contagem de alarmes:** `alarmes_total` elevado com `alarmes_criticos == 0`, `falha_critica_ativa == False` e `indice_saude >= 75,0` **mantém `normal`** e apenas anota observação para revisão de calibração de alertas.
+6. **Regra anti-contagem de alarmes e prevenção de falso positivo de volume zero:**
+   - `alarmes_total` elevado com `alarmes_criticos == 0`, `falha_critica_ativa == False` e `indice_saude >= 75,0` **mantém `normal`** e apenas anota observação para revisão de calibração de alertas.
+   - Em SAT, `volume == 0` em janela de baixo fluxo com heartbeat/diagnóstico elétrico OK (`volume_zero_janela_baixo_fluxo == True`) **mantém `normal`** com nota de cruzamento contextual (FHWA Traffic Detector Handbook), sem disparar falso positivo crítico.
 7. **Invariante de desacoplamento:** alterar `criticidade` (`baixa` vs. `alta`) mantendo idênticas as variáveis de condição **não pode alterar** `condicao` em #7; `criticidade` é apenas preservada para consumo de #11.
 
 ### 3.2 Como reproduzir a conferência
@@ -84,15 +86,15 @@ Para saída estruturada em JSON:
 python3 scripts/verificacao/lorenzo/verificar_diagnostico.py --json
 ```
 
-### 3.3 Entradas, resultados esperados e conferência executada (14 casos + 1 invariante)
+### 3.3 Entradas, resultados esperados e conferência executada (16 casos + 1 invariante)
 
-Todos os registros abaixo são **sintéticos e fictícios** (sem coordenadas reais nem dados da Motiva).
+Todos os registros abaixo são **sintéticos e fictícios** (sem coordenadas reais nem dados da Motiva). Os três casos principais (`C01`–`C03`) e os dois cenários adicionais (`C15`–`C16`) foram alinhados diretamente com Lorenzo-Codex via ORCA (`msg_1170d8a2ccbe`).
 
 | Caso | Ativo sintético | Entradas principais | Condição esperada | Qualidade esperada | Ação diagnóstica esperada | Conf. humana | Resultado observado |
 |---|---|---|---|---|---|---|---|
-| `C01_normal_pmv` | `PMV-SIM-01` | `op=operacional`, `saude=85.0`, `idade=5m`, `alarmes=1 (0 crit)` | `normal` | `valida` | `monitorar` | Não | **PASS** |
-| `C02_atencao_cftv_degradacao` | `CFTV-SIM-01` | `op=degradado`, `saude=62.0`, `idade=10m`, `alarmes=3 (0 crit)` | `atencao` | `valida` | `inspecionar_ou_programar_manutencao` | Não | **PASS** |
-| `C03_critica_sat_indisponivel` | `SAT-SIM-01` | `op=indisponivel`, `saude=32.0`, `idade=4m`, `falha_critica=True` | `critica` | `valida` | `encaminhar_priorizacao_critica` | Sim | **PASS** |
+| `C01_normal_cftv_alfa` | `CFTV-SIM-01` (Trecho Alfa) | `op=operacional`, `saude=85.0`, `idade=5m`, `alarmes=1 (0 crit)` | `normal` | `valida` | `monitorar` | Não | **PASS** |
+| `C02_atencao_pmv_beta` | `PMV-SIM-01` (Trecho Beta) | `op=degradado`, `saude=62.0`, `idade=10m`, `alarmes=3 (0 crit)` | `atencao` | `valida` | `inspecionar_ou_programar_manutencao` | Não | **PASS** |
+| `C03_critica_sat_gama_um_alarme` | `SAT-SIM-01` (Trecho Gama) | `op=indisponivel`, `saude=32.0`, `idade=4m`, `alarmes=1 (1 crit)`, `falha_critica=True` | `critica` | `valida` | `encaminhar_priorizacao_critica` | Sim | **PASS** |
 | `C04_dados_insuficientes_zero_alarmes` | `SCA-SIM-01` | `qual=ausente`, `saude=None`, `idade=None`, `alarmes=0` | `dados_insuficientes` | `ausente` | `inspecionar_telemetria` | Sim | **PASS** |
 | `C05_telemetria_desatualizada_indice_alto` | `CFTV-SIM-02` | `op=operacional`, `saude=92.0`, `idade=95m (>60m)`, `alarmes=0` | `dados_insuficientes` | `desatualizada` | `inspecionar_telemetria` | Sim | **PASS** |
 | `C06_sentinela_ntcip_1204` | `SCA-SIM-02` | `op=operacional`, `saude=88.0`, `leitura_bruta=1001` | `dados_insuficientes` | `sentinela_erro` | `inspecionar_telemetria` | Sim | **PASS** |
@@ -104,11 +106,13 @@ Todos os registros abaixo são **sintéticos e fictícios** (sem coordenadas rea
 | `C12_adversarial_poucos_alarmes_falha_critica` | `PMV-ADV-02` | `op=operacional`, `saude=78.0`, `alarmes=1`, `falha_critica=True` | `critica` | `valida` | `encaminhar_priorizacao_critica` | Sim | **PASS** |
 | `C13_desacoplamento_criticidade_baixa_vs_alta` | `CFTV-DESAC-01` | `op=operacional`, `saude=60.0`, `criticidade=baixa` | `atencao` | `valida` | `inspecionar_ou_programar_manutencao` | Não | **PASS** |
 | `C14_entrada_fora_dominio_ou_tipo_invalido` | `SAT-INV-01` | `op=operacional`, `saude="N/A"`, `idade=5m` | `dados_insuficientes` | `invalida` | `inspecionar_telemetria` | Sim | **PASS** |
+| `C15_pmv_online_mensagem_divergente` | `PMV-SIM-02` | `op=operacional`, `saude=88.0`, `idade=2m`, `mensagem_divergente=True` (NTCIP 1203) | `critica` | `valida` | `encaminhar_priorizacao_critica` | Sim | **PASS** |
+| `C16_sat_volume_zero_trecho_vazio` | `SAT-SIM-02` | `op=operacional`, `saude=84.0`, `idade=3m`, `volume_zero_baixo_fluxo=True` (FHWA TDH) | `normal` | `valida` | `monitorar` | Não | **PASS** |
 | `INV01_desacoplamento_criticidade` | `CFTV-DESAC-01/02` | Compara `criticidade=baixa` vs. `alta` com mesma condição | Mesma `condicao=atencao`, criticidades preservadas | `valida` | Igual | Igual | **PASS** |
 
 Saída resumida obtida na execução real em 01/12/2026:
 ```text
-Resumo: 14/14 casos + 1 invariante aprovados (falhas=0).
+Resumo: 16/16 casos + 1 invariante aprovados (falhas=0).
 ```
 
 ---
@@ -128,10 +132,12 @@ Resumo: 14/14 casos + 1 invariante aprovados (falhas=0).
 ### 4.2 Achados iniciais no estado atual da `main` e coordenação inter-frentes
 
 - **Estado da `main` verificado em 01/12/2026:** os arquivos de pesquisa `docs/pesquisa/*` e `dados/ativos_simulados.json` ainda não foram integrados na `main` (nenhuma PR aberta no momento desta verificação inicial). A conferência detalhada dos textos e URLs de cada frente será atualizada assim que as PRs de `#2–#11` forem publicadas.
-- **Alinhamentos disparados via ORCA (01/12/2026):**
-  - `msg_d156ce523a90` → **Lorenzo-Codex (#2, #7, #12):** confirmação dos 3+ ativos, convenção inclusiva/exclusiva das fronteiras e precedência de `qualidade_dado` sobre `indice_saude`.
+- **Alinhamentos disparados e negociados via ORCA (01/12/2026):**
+  - `msg_d156ce523a90` / `msg_0ae0932bd0b8` / `msg_1170d8a2ccbe` ↔ **Lorenzo-Codex (#2, #7, #12):** alinhados os 3 ativos principais (`CFTV-SIM-01` Alfa normal, `PMV-SIM-01` Beta atenção, `SAT-SIM-01` Gama crítica mesmo com 1 alarme), incluídos os testes de fronteira `C15` (PMV online com mensagem divergente) e `C16` (SAT volume zero em trecho vazio) e confirmado escopo exclusivo sem sobreposição (`docs/verificacao/lorenzo.md` e `scripts/verificacao/lorenzo/`).
   - `msg_0625cc38718f` → **Davi-Codex (#4, #6, #13):** alinhamento de nomes/unidades em `dados/dicionario.csv`, representação de dado ausente/expirado e ativos sintéticos de `dados/ativos_simulados.json`.
   - `msg_ba32e32579c2` → **Eduardo-Codex (#5, #8, #11):** alinhamento do retorno de `indice_saude` com dado ausente, faixas 0–100 sem dupla contagem de evidência e regra anti-contagem de alarmes.
+  - `msg_1905a96cce7e` → **Guilherme-Codex (#9):** separação de validação de qualidade/atualidade antes do diagnóstico e priorização (ISO 13374-1).
+  - `msg_11d3694930fa` → **Gabriel-Codex (#10/#14):** exibição de `dados_insuficientes`, motivos e confirmação humana no painel, além da revisão de fontes #12.
 
 ---
 

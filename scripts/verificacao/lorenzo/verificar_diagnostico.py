@@ -58,6 +58,8 @@ def diagnosticar_ativo(registro: dict[str, Any]) -> ResultadoDiagnostico:
     idade_min = registro.get("idade_telemetria_min")
     valor_bruto = registro.get("leitura_bruta_sensor")
     falha_critica = bool(registro.get("falha_critica_ativa", False))
+    mensagem_divergente = bool(registro.get("mensagem_divergente_comandada", False))
+    volume_zero_baixo_fluxo = bool(registro.get("volume_zero_janela_baixo_fluxo", False))
     alarmes_total = registro.get("alarmes_total", 0)
     alarmes_criticos = registro.get("alarmes_criticos", 0)
 
@@ -136,13 +138,23 @@ def diagnosticar_ativo(registro: dict[str, Any]) -> ResultadoDiagnostico:
             ),
         )
 
-    # 4. Estado operacional indisponivel ou falha critica ativa (prevalece sobre indice alto)
+    # 4. Estado operacional indisponivel, falha critica ativa ou divergencia funcional severa (prevalece sobre indice alto)
     indice_f = float(indice)
-    if estado_op == "indisponivel" or falha_critica or (isinstance(alarmes_criticos, int) and alarmes_criticos > 0):
+    if (
+        estado_op == "indisponivel"
+        or falha_critica
+        or mensagem_divergente
+        or (isinstance(alarmes_criticos, int) and alarmes_criticos > 0)
+    ):
         if estado_op == "indisponivel":
             motivos.append("Estado operacional 'indisponivel' exige classificacao critica imediata.")
         if falha_critica:
             motivos.append("Falha critica ativa registrada (ex.: perda de alimentacao ou bloqueio funcional).")
+        if mensagem_divergente:
+            motivos.append(
+                "PMV online exibindo mensagem divergente da comandada (risco direto a seguranca viaria; "
+                "falha funcional severa confirmada e atual prevalece sobre status online/indice alto)."
+            )
         if isinstance(alarmes_criticos, int) and alarmes_criticos > 0:
             motivos.append(f"{alarmes_criticos} alarme(s) de severidade critica ativo(s).")
         if indice_f < LIMIAR_ATENCAO_MIN:
@@ -189,6 +201,11 @@ def diagnosticar_ativo(registro: dict[str, Any]) -> ResultadoDiagnostico:
 
     # Faixa normal (>= 75.0 e operacional)
     motivos.append(f"Indice de saude {indice_f:.2f} >= {LIMIAR_NORMAL_MIN:.2f} e telemetria valida/atual.")
+    if volume_zero_baixo_fluxo:
+        motivos.append(
+            "Observacao: volume zerado em janela de baixo fluxo com heartbeat/diagnostico eletrico OK "
+            "(FHWA Traffic Detector Handbook); nao classificar como falha sem cruzamento com sensor/CFTV adjacente."
+        )
     if isinstance(alarmes_total, int) and alarmes_total >= 10 and alarmes_criticos == 0:
         motivos.append(
             f"Observacao: {alarmes_total} alarmes nao criticos registrados; contagem isolada de alarmes "
@@ -207,13 +224,14 @@ def diagnosticar_ativo(registro: dict[str, Any]) -> ResultadoDiagnostico:
 
 
 def casos_de_verificacao() -> list[dict[str, Any]]:
-    """Retorna os 14 cenarios sinteticos e de fronteira para conferencia reproduzivel."""
+    """Retorna os 16 cenarios sinteticos e de fronteira para conferencia reproduzivel."""
     return [
         {
-            "caso": "C01_normal_pmv",
+            "caso": "C01_normal_cftv_alfa",
             "entrada": {
-                "ativo_id": "PMV-SIM-01",
-                "tipo": "PMV",
+                "ativo_id": "CFTV-SIM-01",
+                "tipo": "CFTV",
+                "trecho_ficticio": "Trecho Alfa",
                 "estado_operacional": "operacional",
                 "qualidade_dado": "valida",
                 "indice_saude": 85.0,
@@ -226,10 +244,11 @@ def casos_de_verificacao() -> list[dict[str, Any]]:
             "esperado": {"condicao": "normal", "qualidade_dado": "valida", "acao_diagnostica": "monitorar", "requer_confirmacao_humana": False},
         },
         {
-            "caso": "C02_atencao_cftv_degradacao",
+            "caso": "C02_atencao_pmv_beta",
             "entrada": {
-                "ativo_id": "CFTV-SIM-01",
-                "tipo": "CFTV",
+                "ativo_id": "PMV-SIM-01",
+                "tipo": "PMV",
+                "trecho_ficticio": "Trecho Beta",
                 "estado_operacional": "degradado",
                 "qualidade_dado": "valida",
                 "indice_saude": 62.0,
@@ -242,15 +261,16 @@ def casos_de_verificacao() -> list[dict[str, Any]]:
             "esperado": {"condicao": "atencao", "qualidade_dado": "valida", "acao_diagnostica": "inspecionar_ou_programar_manutencao", "requer_confirmacao_humana": False},
         },
         {
-            "caso": "C03_critica_sat_indisponivel",
+            "caso": "C03_critica_sat_gama_um_alarme",
             "entrada": {
                 "ativo_id": "SAT-SIM-01",
                 "tipo": "SAT",
+                "trecho_ficticio": "Trecho Gama",
                 "estado_operacional": "indisponivel",
                 "qualidade_dado": "valida",
                 "indice_saude": 32.0,
                 "idade_telemetria_min": 4,
-                "alarmes_total": 2,
+                "alarmes_total": 1,
                 "alarmes_criticos": 1,
                 "falha_critica_ativa": True,
                 "criticidade": "media",
@@ -433,6 +453,40 @@ def casos_de_verificacao() -> list[dict[str, Any]]:
                 "criticidade": "media",
             },
             "esperado": {"condicao": "dados_insuficientes", "qualidade_dado": "invalida", "acao_diagnostica": "inspecionar_telemetria", "requer_confirmacao_humana": True},
+        },
+        {
+            "caso": "C15_pmv_online_mensagem_divergente",
+            "entrada": {
+                "ativo_id": "PMV-SIM-02",
+                "tipo": "PMV",
+                "estado_operacional": "operacional",
+                "qualidade_dado": "valida",
+                "indice_saude": 88.0,
+                "idade_telemetria_min": 2,
+                "alarmes_total": 1,
+                "alarmes_criticos": 0,
+                "falha_critica_ativa": False,
+                "mensagem_divergente_comandada": True,
+                "criticidade": "alta",
+            },
+            "esperado": {"condicao": "critica", "qualidade_dado": "valida", "acao_diagnostica": "encaminhar_priorizacao_critica", "requer_confirmacao_humana": True},
+        },
+        {
+            "caso": "C16_sat_volume_zero_trecho_vazio",
+            "entrada": {
+                "ativo_id": "SAT-SIM-02",
+                "tipo": "SAT",
+                "estado_operacional": "operacional",
+                "qualidade_dado": "valida",
+                "indice_saude": 84.0,
+                "idade_telemetria_min": 3,
+                "alarmes_total": 0,
+                "alarmes_criticos": 0,
+                "falha_critica_ativa": False,
+                "volume_zero_janela_baixo_fluxo": True,
+                "criticidade": "media",
+            },
+            "esperado": {"condicao": "normal", "qualidade_dado": "valida", "acao_diagnostica": "monitorar", "requer_confirmacao_humana": False},
         },
     ]
 
