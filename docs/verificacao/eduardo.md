@@ -54,20 +54,22 @@ Cada minuto de indisponibilidade reduz $H$ em exatamente $1{,}0$ ponto, e cada v
 | `SAT-SIM-01` | SAT | 54 | 9 / 10 | 90,0 | 90,0 | $100 - 54 - 36$ | **10,00** | `valida` | `critica` |
 | `PMV-TEL-1100` | PMV | vazio | vazio / 0 | — | — | Bloqueado ($v = 0 < 10$) | **nulo** | `insuficiente` | `indeterminada` |
 
-### 2.3 Cenários de borda, estresse e achados críticos verificados
+### 2.3 Fixtures de borda e estresse (explicitamente separadas dos CSVs de Davi)
 
-| Caso de teste | Entradas (`u`, `f/v`, idade, falha severa) | $H$ obtido | Condição obtida | Risco prevenido |
-|---|---|---|---|---|
-| Fronteira superior `Normal` | $H = 80{,}00$ | 80,00 | `normal` | Limite inclusivo ($H \ge 80$) |
-| Fronteira logo abaixo de `Normal` | $H = 79{,}99$ | 79,99 | `atencao` | Proibição de arredondar para cima |
-| Fronteira inferior `Atenção` | $H = 50{,}00$ | 50,00 | `atencao` | Limite inclusivo ($50 \le H < 80$) |
-| Fronteira logo abaixo de `Atenção` | $H = 49{,}99$ | 49,99 | `critica` | Limite exclusivo ($H < 50$) |
-| Extremo inferior | $u=60$, $f=10/10$ | 0,00 | `critica` | Fechamento da escala em $0$ |
-| Perda total de telemetria (`PMV-TEL-1100`) | $v=0/10$, `u`/`f` vazios | `nulo` | `indeterminada` | Evita divisão por zero e falso `normal` |
-| Baixa cobertura sem falha (`CFTV-INC`) | $u=0$, $f=0$, $v=2/10$, idade $5\text{ min}$ | `nulo` | `indeterminada` | Evita $H=100$ com $80\%$ de perda de telemetria |
-| Janela desatualizada (`CFTV-OLD`) | $u=0$, $f=0$, $v=10/10$, idade $61\text{ min}$ | `nulo` | `indeterminada` | Evita usar leitura obsoleta como estado atual |
-| Mascaramento de falha severa (`PMV-MASK`) | $u=6$, $f=10/10$, idade $5\text{ min}$, falha confirmada = `True` | 54,00 | `critica` (override) | Sem override, $H=54$ cairia em `atencao` apesar de $100\%$ de falha |
-| Entradas fora de domínio | $u=65$; $f=9 > v=8$; $u=-1$ | Erro (`ValueError`) | Rejeitado | Garante invariante $H \in [0, 100]$ |
+> **Separação de origem:** os casos abaixo (`FIX-*`) são **fixtures sintéticas de borda** criadas especificamente para teste de estresse do modelo; **não** fazem parte dos arquivos `dados/ativos_simulados.csv` e `dados/historico_simulado.csv` mantidos pela frente de Davi (#4/#6).
+
+| Caso de teste (fixture de borda) | Entradas (`u`, `f/v`, idade, falha severa) | $H$ obtido | Condição obtida | Prioridade | Risco prevenido |
+|---|---|---|---|---|---|
+| Fronteira superior `Normal` | $H = 80{,}00$ | 80,00 | `normal` | P4 | Limite inclusivo ($H \ge 80$) |
+| Fronteira logo abaixo de `Normal` | $H = 79{,}99$ | 79,99 | `atencao` | P2/P3 | Proibição de arredondar para cima |
+| Fronteira inferior `Atenção` | $H = 50{,}00$ | 50,00 | `atencao` | P2/P3 | Limite inclusivo ($50 \le H < 80$) |
+| Fronteira logo abaixo de `Atenção` | $H = 49{,}99$ | 49,99 | `critica` | P1 | Limite exclusivo ($H < 50$) |
+| Extremo inferior | $u=60$, $f=10/10$ | 0,00 | `critica` | P1 | Fechamento da escala em $0$ |
+| Condição crítica com criticidade baixa | `critica`, `baixa`, risco `indeterminado` | — | `critica` | **P1** | Política principal atribui P1 a toda condição crítica |
+| Baixa cobertura sem falha (`FIX-CFTV-INC`) | $u=0$, $f=0$, $v=2/10$, idade $5\text{ min}$ | `nulo` | `indeterminada` | **P3** | Evita $H=100$ com $80\%$ de perda de telemetria |
+| Janela desatualizada (`FIX-CFTV-OLD`) | $u=0$, $f=0$, $v=10/10$, idade $61\text{ min}$ | `nulo` | `indeterminada` | **P3** | Evita usar leitura obsoleta como estado atual |
+| Mascaramento de falha severa (`FIX-PMV-MASK`) | $u=6$, $f=10/10$, idade $5\text{ min}$, falha confirmada = `True` | 54,00 | `critica` (override) | **P1** | Sem override, $H=54$ cairia em `atencao` apesar de $100\%$ de falha |
+| Entradas fora de domínio (`FIX-ERR-*`) | $u=65$; $f=9 > v=8$; $u=-1$ | Erro (`ValueError`) | Rejeitado | — | Garante invariante $H \in [0, 100]$ |
 
 **Limitação estrutural declarada (colinearidade):** em quedas contínuas de comunicação ou energia (como `SAT-SIM-01`, $u=54\text{ min}$ e $f=9/10$), indisponibilidade e falhas de verificação refletem parcialmente o mesmo evento físico. A ponderação $0{,}6 / 0{,}4$ é mantida como hipótese didática transparente na Sprint 1 e deve ser recalibrada ou ortogonalizada com dados históricos reais na Sprint 2.
 
@@ -107,46 +109,49 @@ Cálculo por mínimos quadrados ordinários (OLS) no referencial adotado $t = [0
 
 ## 4. Verificação da Priorização por Condição, Risco e Criticidade (Issue #11)
 
-### 4.1 Prevenção de contagem dupla e regra de decisão
+### 4.1 Prevenção de contagem dupla e política principal (P1–P4)
 
-Para evitar duplicar evidência (usar $H$ para definir a condição e novamente para inflar o risco), a verificação mantém três eixos independentes:
+Para evitar duplicar evidência (usar $H$ ou a falha atual para definir a condição e novamente para inflar o risco ou o desempate), a política principal verificada mantém três eixos estritamente separados:
 - **Condição (de #7):** foto atual via $H$ sem arredondar, qualidade do dado e sobreposição de falha funcional severa confirmada (`critica`, `indeterminada`, `atencao`, `normal`).
-- **Risco qualitativo de progressão (de #8):** sinais dinâmicos/históricos distintos da foto atual (ex.: quedas consecutivas / tendência negativa persistente, recorrência histórica), sem reutilizar o valor absoluto de $H$.
+- **Risco qualitativo de progressão (de #8):** classificado como **`elevado`** somente quando há **3 janelas comparáveis**, **duas quedas adjacentes** ($\Delta_1 < 0$ e $\Delta_2 < 0$) **e** $\hat{\beta}_1 \le -5{,}0$ pontos/h. Na ausência de série de 3 janelas comparáveis (como `CFTV-SIM-01` e `SAT-SIM-01` no cenário base), o risco é **`indeterminado`** — **sem converter a falha atual em risco**.
 - **Criticidade operacional (de #2/#4):** impacto viário e existência de alternativa (`alta`, `media`, `baixa`); no cenário base: `CFTV-SIM-01 = media`, `PMV-SIM-01 = alta`, `SAT-SIM-01 = alta`.
 
-| Condição (#7) | Criticidade (#2/#4) | Risco dinâmico (#8) | Ação recomendada | Confirmação humana |
-|---|---|---|---|---|
-| `critica` (inclui override) | `alta` ou `media` | qualquer | **Priorizar atendimento** | Sim (despacho/escalonamento) |
-| `critica` | `baixa` | qualquer | **Programar manutenção** | Sim (avaliar contexto viário) |
-| `indeterminada` ($H$ nulo) | qualquer | `indeterminado` | **Inspecionar** | Sim (checar telemetria/comunicação) |
-| `atencao` | `alta` | qualquer | **Programar manutenção** | Sim (P2 já sustentada sem depender da reta) |
-| `atencao` | `media` | qualquer | **Programar manutenção** | Sim |
-| `atencao` | `baixa` | `alto` ou `moderado` | **Programar manutenção** | Sim |
-| `atencao` | `baixa` | `baixo` | **Inspecionar** | Não obrigatória |
-| `normal` | qualquer | `alto` | **Inspecionar** | Sim (verificação preventiva) |
-| `normal` | qualquer | `moderado` ou `baixo` | **Monitorar** | Não |
+| Prioridade | Ação recomendada | Regra da política principal (#11) | Confirmação humana |
+|---|---|---|---|
+| **P1** | **Priorizar atendimento** | **Toda** condição `critica` (inclusive criticidade `baixa` e casos de sobreposição de falha severa confirmada) | Sim |
+| **P2** | **Programar manutenção** | Condição `atencao` com (`criticidade == alta` **OU** `risco == elevado`) | Sim |
+| **P3** | **Inspecionar** | Condição `indeterminada`; **OU** demais `atencao` (`media`/`baixa` sem risco elevado); **OU** `normal` com `risco == elevado` | Sim |
+| **P4** | **Monitorar** | Demais condições `normal` (`risco != elevado`) | Não |
 
-**Critério de desempate determinístico:** `(ordem_acao, ordem_criticidade, ordem_condicao, tendencia_mais_negativa, menor_H_ou_nulo, ativo_id)`.
+**Critério de desempate determinístico (sem reusar $H$ nem tendência):**
+1. Prioridade (`P1` → `P4`);
+2. Criticidade decrescente (`alta` → `media` → `baixa`);
+3. Abertura mais antiga (carimbo temporal crescente);
+4. `ativo_id` em ordem lexicográfica crescente.
 
-### 4.2 Aplicação reproduzível aos ativos base e ao teste de mesma condição
+### 4.2 Filas separadas por instante (10:05 vs 11:05) e comparação controlada
 
-**Fila ordenada nos 3 ativos base + caso de dado ausente:**
-1. **`SAT-SIM-01`** ($H = 10{,}00$, `critica`, `alta`, risco `alto`) → **Priorizar atendimento**
-2. **`PMV-SIM-01`** ($H = 76{,}00$, `atencao`, `alta`, risco `alto`, $\beta_1 = -9{,}00$ pts/h) → **Programar manutenção** (P2 já sustentada por `atencao` + `criticidade alta`; eventual escalonamento requer decisão humana)
-3. **`PMV-TEL-1100`** ($H =$ nulo, `indeterminada`, `alta`, risco `indeterminado`) → **Inspecionar** (ausência de alarme/telemetria nunca vira `Monitorar`)
-4. **`CFTV-SIM-01`** ($H = 100{,}00$, `normal`, `media`, risco `baixo`) → **Monitorar**
+Um mesmo ativo não pode aparecer em duas prioridades na fila do mesmo instante; por isso, o fechamento completo das 10:00 (avaliado às **10:05**, idade `5 min`) e o evento incompleto das 11:00 (`PMV-TEL-1100`, avaliado às **11:05**, idade `5 min`) são verificados em instantes separados:
 
-**Teste de mesma condição ($H = 76{,}00$, `atencao`) com criticidades diferentes:**
-- `PMV-CRIT-ALTA` (`atencao`, `criticidade = alta`, risco `moderado`) → **Programar manutenção** (posição 1)
-- `CFTV-CRIT-BAIXA` (`atencao`, `criticidade = baixa`, risco `baixo`) → **Inspecionar** (posição 2)
+**Fila das 10:05 (fechamento das 10:00, idade `5 min`):**
+1. **`[P1]` `SAT-SIM-01`** ($H = 10{,}00$, `critica`, `alta`, risco `indeterminado`) → **Priorizar atendimento**
+2. **`[P2]` `PMV-SIM-01`** ($H = 76{,}00$, `atencao`, `alta`, risco `elevado` por 3 janelas com $\Delta = [-8, -10]$ e $\beta_1 = -9{,}00$ pts/h) → **Programar manutenção**
+3. **`[P4]` `CFTV-SIM-01`** ($H = 100{,}00$, `normal`, `media`, risco `indeterminado`) → **Monitorar**
 
-Isso comprova que a prioridade **não** depende apenas da contagem de alarmes ou de $H$ isolado.
+**Instante separado das 11:05 (fechamento incompleto das 11:00, idade `5 min`):**
+- **`[P3]` `PMV-TEL-1100`** ($H =$ nulo, `indeterminada`, `alta`, risco `indeterminado`) → **Inspecionar** (ausência de telemetria nunca vira `Monitorar`, e o fechamento das 10:00 permanece datado sem preencher a lacuna).
+
+**Comparação controlada de mesma condição ($H = 76{,}0$, atraso `5 min`, risco `indeterminado`):**
+- **`[P2]` `PMV-CONT-H76`** (`atencao`, `criticidade = alta`, `risco = indeterminado`) → **Programar manutenção**
+- **`[P3]` `CFTV-HIST-H76`** (`atencao`, `criticidade = media`, `risco = indeterminado`) → **Inspecionar**
+
+Isso comprova que, mantendo condição, atraso e risco controlados, a criticidade operacional altera a prioridade (`P2` vs `P3`), demonstrando que a ordenação não depende apenas de contagem de alarmes ou de $H$ isolado.
 
 ---
 
 ## 5. Reprodução automatizada (script e saída observada)
 
-Script independente (somente biblioteca padrão Python): [`scripts/verificacao/eduardo/verificar_modelo.py`](../../scripts/verificacao/eduardo/verificar_modelo.py).
+Script independente (somente biblioteca padrão Python): [`scripts/verificacao/eduardo/verificar_modelo.py`](../../scripts/verificacao/eduardo/verificar_modelo.py). Quando `dados/ativos_simulados.csv` e `dados/historico_simulado.csv` (frente de Davi) forem integrados à `main`, o script detecta e verifica automaticamente sua leitura; até lá, reproduz integralmente os registros acordados no contrato ORCA e mantém as fixtures de borda (`FIX-*`) explicitamente separadas.
 
 Comando executado:
 
@@ -157,27 +162,33 @@ python3 scripts/verificacao/eduardo/verificar_modelo.py
 Saída observada:
 
 ```text
-=== 1. CONFERÊNCIA DOS 3 ATIVOS BASE + DADO INSUFICIENTE (#5 / #6 / #7 / #11) ===
-  #1 SAT-SIM-01 | H=10.00 (valida) | cond=critica | crit=alta | risco=alto -> Priorizar atendimento
-  #2 PMV-SIM-01 | H=76.00 (valida) | cond=atencao | crit=alta | risco=alto -> Programar manutenção
-  #3 PMV-TEL-1100 | H=nulo (insuficiente) | cond=indeterminada | crit=alta | risco=indeterminado -> Inspecionar
-  #4 CFTV-SIM-01 | H=100.00 (valida) | cond=normal | crit=media | risco=baixo -> Monitorar
+=== 1A. FILA DAS 10:05 (FECHAMENTO 10:00, IDADE 5 MIN — CONTRATO #4/#6) ===
+  #1 [P1] SAT-SIM-01 | H=10.00 (valida) | cond=critica | crit=alta | risco=indeterminado -> Priorizar atendimento
+  #2 [P2] PMV-SIM-01 | H=76.00 (valida) | cond=atencao | crit=alta | risco=elevado -> Programar manutenção
+  #3 [P4] CFTV-SIM-01 | H=100.00 (valida) | cond=normal | crit=media | risco=indeterminado -> Monitorar
 
-=== 2. CENÁRIOS DE BORDA, MASCARAMENTO E VALIDAÇÃO DE DOMÍNIO ===
-  Fronteiras exatas (80.0, 79.99, 50.0, 49.99, 0.0): OK
-  Cobertura incompleta (2/10, u=0, f=0): H=nulo, cond=indeterminada (OK)
-  Janela desatualizada (idade=61 min): H=nulo, cond=indeterminada (OK)
-  Mascaramento (u=6, f=10/10): H=54.0 -> sem override=atencao, com override=critica (OK)
-  Validação de domínio (u>60, f>v, u<0): rejeitadas com ValueError (OK)
+=== 1B. INSTANTE SEPARADO DAS 11:05 (PMV-TEL-1100 INCOMPLETO ÀS 11:00 — CONTRATO #6) ===
+  [P3] PMV-TEL-1100 | H=nulo (insuficiente) | cond=indeterminada | crit=alta | risco=indeterminado -> Inspecionar
+
+=== 2. FIXTURES DE BORDA E ESTRESSE (SEPARADAS DOS CSVs DE DAVI) ===
+  Fronteiras exatas sem arredondamento (80.0, 79.99, 50.0, 49.99, 0.0): OK
+  Condição crítica com criticidade baixa -> P1 (Priorizar atendimento): OK
+  Fixture cobertura incompleta (2/10, u=0, f=0): H=nulo, indeterminada -> P3 (OK)
+  Fixture janela desatualizada (idade=61 min): H=nulo, indeterminada -> P3 (OK)
+  Fixture mascaramento (u=6, f=10/10): H=54.0 -> override=critica -> P1 (OK)
+  Fixture validação de domínio (u>60, f>v, u<0): rejeitadas com ValueError (OK)
 
 === 3. CONFERÊNCIA DE TENDÊNCIA E REGRESSÃO LINEAR SIMPLES (#8) ===
-  PMV H=[94, 86, 76] em t=[0,1,2]: beta1=-9.00 pts/h, beta0=94.33, R2=0.9959, quedas adjacentes=[-8.0, -10.0]
+  PMV H=[94, 86, 76] em t=[0,1,2]: beta1=-9.00 pts/h, beta0=94.33, R2=0.9959, quedas=[-8.0, -10.0], risco=elevado
   Projeções ilustrativas (t=[0,1,2]): H(3)=67.33 (+1h), H(11)=-4.67 (fora <0); sensibilidade t=[1,2,3]: H(0)=103.33 (fora >100)
   Fragilidade n=3: H2 em {94, 86, 76} mantém beta1=-9.00 pts/h (peso zero no ponto central)
 
-=== 4. MESMA CONDIÇÃO COM CRITICIDADES DIFERENTES (#11) ===
-  PMV-CRIT-ALTA (H=76.0, cond=atencao, crit=alta, risco=moderado) -> Programar manutenção
-  CFTV-CRIT-BAIXA (H=76.0, cond=atencao, crit=baixa, risco=baixo) -> Inspecionar
+=== 4. MESMA CONDIÇÃO (H=76, ATRASO 5 MIN, RISCO INDETERMINADO CONTROLADO) (#11) ===
+  [P2] PMV-CONT-H76 (H=76.0, cond=atencao, crit=alta, risco=indeterminado, atraso=5 min) -> Programar manutenção
+  [P3] CFTV-HIST-H76 (H=76.0, cond=atencao, crit=media, risco=indeterminado, atraso=5 min) -> Inspecionar
+
+=== 5. CSVs DE DAVI NO WORKTREE ===
+  dados/ativos_simulados.csv e dados/historico_simulado.csv ainda não foram integrados à main; verificação executada sobre os registros acordados no contrato ORCA.
 
 TODOS OS TESTES DE VERIFICAÇÃO PASSARAM COM SUCESSO.
 ```
@@ -189,6 +200,7 @@ TODOS OS TESTES DE VERIFICAÇÃO PASSARAM COM SUCESSO.
 | Mensagem (ID) | Interlocutor | Assunto / Decisão negociada |
 |---|---|---|
 | `msg_13b14c65799a` → `msg_7e5566e639e6` → `msg_28ca6485a798` | Eduardo Codex (par, #5/#8/#11) | Conferência aritmética de $H$ e OLS; aceitação dos 4 achados (cobertura 10/10, precedência de falha severa confirmada, colinearidade declarada, fragilidade $n=3$ com $t=0,1,2$ e quedas adjacentes; regressão não abre OS). |
+| `msg_bad6ef52a51e` → `msg_c4af13b7e48c` | Eduardo Codex (par, revisão PR #18) | Alinhamento integral da PR #18 com a política P1–P4 (P1 para toda crítica, P2 atenção alta/risco elevado, P3 indeterminada/demais atenções/normal risco elevado, P4 demais normais), risco elevado = 3 janelas + 2 quedas + $\beta \le -5$ (CFTV/SAT indeterminado sem converter falha em risco), desempate sem reusar $H$/tendência, filas separadas (10:05 vs 11:05), comparação controlada `PMV H=76 alta` vs `CFTV H=76 média` (P2 vs P3) e fixtures de borda separadas dos CSVs. |
 | `msg_643e18354919` → `msg_c00109ff086f` | Davi Codex (#4/#6) | Confirmação do dicionário (`ativos_simulados.csv`, `historico_simulado.csv`), janela $60\text{ min}$, $10/10$ válidas, idade $\le 60\text{ min}$, criticidades (`CFTV=media`, `PMV=alta`, `SAT=alta`) e registro de ausência `PMV-TEL-1100`. |
 | `msg_59e7bb60a38a` → `msg_597d22492ba0` | Lorenzo Codex (#2/#7) | Confirmação dos limiares sem arredondar ($H \ge 80$, $50 \le H < 80$, $H < 50$), sobreposição de falha funcional severa confirmada sobre $H=54$ ou $H$ nulo, e condição `indeterminada` para janela ausente/incompleta/atrasada. |
 | `msg_7e0d7eed0882` | Gabriel Codex (#10/#14) | Envio dos resultados verificados, projeção ilustrativa, alertas de janela curta e regra de dado insuficiente para especificação do painel e consolidação do README. |
