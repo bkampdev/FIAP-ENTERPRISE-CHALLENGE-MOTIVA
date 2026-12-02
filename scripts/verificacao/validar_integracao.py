@@ -49,6 +49,8 @@ def exigir(aceito, mensagem):
 
 def instante(texto):
     exigir(HORARIO.fullmatch(texto), f"Horário sem formato ou offset válido: {texto!r}")
+    # O RFC 3339 usa -00:00 para indicar offset local desconhecido.
+    exigir(not texto.endswith("-00:00"), f"Horário com offset desconhecido: {texto!r}")
     return datetime.fromisoformat(texto.replace("Z", "+00:00"))
 
 
@@ -115,7 +117,10 @@ def validar_medidas_evento(evento, chaves_janela):
     if tipo != "telemetria":
         exigir(all(valor is None for valor in medidas), "evento pontual com campos de telemetria")
         exigir(evento["codigo_evento"].strip(), "evento pontual sem código")
-        exigir(tipo == "inspecao" or estado == "", "estado preenchido em alarme ou manutenção")
+        if tipo == "inspecao":
+            exigir(estado in ESTADOS, "inspeção sem estado operacional")
+        else:
+            exigir(estado == "", "estado preenchido em alarme ou manutenção")
         return
 
     chave = (evento["ativo_id"], evento["observado"])
@@ -326,7 +331,12 @@ def ancoras_markdown(texto):
 
 def conferir_documentos(raiz, final):
     raiz = raiz.resolve()
-    caminhos = [raiz / "README.md", raiz / "dados/README.md", *(raiz / "docs").rglob("*.md")]
+    caminhos = [
+        raiz / "README.md",
+        raiz / "CONTRIBUTING.md",
+        raiz / "dados/README.md",
+        *(raiz / "docs").rglob("*.md"),
+    ]
     imagens_no_readme = set()
     cache_ancoras = {}
     total = 0
@@ -338,6 +348,10 @@ def conferir_documentos(raiz, final):
                 continue
             caminho_rel, sep, fragmento = alvo_bruto.partition("#")
             destino = arquivo.resolve() if not caminho_rel else (arquivo.parent / caminho_rel).resolve()
+            exigir(
+                destino == raiz or raiz in destino.parents,
+                f"{arquivo.relative_to(raiz)}: link fora do repositório {alvo_bruto}",
+            )
             exigir(destino.exists(), f"{arquivo.relative_to(raiz)}: link quebrado {alvo_bruto}")
             total += 1
             if sep and destino.suffix.lower() == ".md":

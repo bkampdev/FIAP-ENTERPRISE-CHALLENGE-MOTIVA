@@ -1,7 +1,7 @@
 # Como contribuir
 
 1. Aceitar o convite GitHub; ler sua issue, os requisitos e as escolhas propostas.
-2. Atualizar a cópia local com `git switch main` e `git pull --ff-only`; criar branch, por exemplo `git switch -c docs/issue-2-equipamentos`.
+2. Atualizar a cópia local com `git switch main` e `git pull --ff-only`; criar branch, por exemplo `git switch -c issue-2-lorenzo`.
 3. Pesquisar fontes verificáveis e escrever análise própria nos arquivos delimitados. Registrar fontes e hipóteses junto a cada afirmação relevante.
 4. Combinar campos, unidades, limiares e termos com os responsáveis pelos dados, indicadores e diagnóstico. Reutilizar os mesmos três exemplos.
 5. Abrir PR com referência à issue, resumo, fontes e evidência da conferência (conta manual, link, imagem renderizada ou leitura cruzada).
