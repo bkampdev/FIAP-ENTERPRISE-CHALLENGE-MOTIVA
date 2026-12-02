@@ -1,6 +1,14 @@
 # Divisão e plano de trabalho
 
-Planejamento inicial: três issues por integrante. Nesta Sprint, participação é pesquisa, análise e proposta compreendida; programação não é obrigatória. Quantidade de issues não mede esforço.
+**Equipe CMA · Enterprise Challenge Motiva.** Cada integrante tem três issues de pesquisa, análise ou integração. O nome identifica o projeto no GitHub. A conferência da equipe na atividade da FIAP está no [checklist](checklist_entrega.md).
+
+| Integrante | RM | GitHub |
+| --- | --- | --- |
+| Guilherme Cardoso Bremenkamp | RM574229 | @bkampdev |
+| Lorenzo Mendes Rocha | RM575361 | @Rocha0306 |
+| Gabriel Gonzales | RM574746 | @ItsTheContext |
+| Davi Coninck Cassaro | RM572772 | @daviconinck |
+| Eduardo Backes Klauck | RM575889 | @BackesEdu |
 
 | Issue | Responsável | Entrega |
 |---|---|---|
@@ -20,34 +28,44 @@ Planejamento inicial: três issues por integrante. Nesta Sprint, participação 
 | [#14](https://github.com/bkampdev/FIAP-ENTERPRISE-CHALLENGE-MOTIVA/issues/14) | @ItsTheContext | Consolidar o README central de pesquisa e proposta |
 | [#15](https://github.com/bkampdev/FIAP-ENTERPRISE-CHALLENGE-MOTIVA/issues/15) | @bkampdev | Planejar Sprint 2 e conferir TXT, equipe e entrega final |
 
-## Sequência e metas internas sugeridas
+## Sequência de integração
 
-- Até 21/11: confirmar escopo e escolhas; pesquisa pode começar antes.
-- 23–24/11: contexto, equipamentos, manutenção e cadastro.
-- 25–27/11: indicadores, cenários, regras, tendências, arquitetura e painel.
-- 28–29/11: fontes e conferência de ponta a ponta.
-- 30/11: README consolidado.
-- 01/12: conferência final e TXT pronto.
-- Prazo oficial: 02/12/2026 às 23h59, São Paulo.
+Publicar e integrar uma PR por issue em ordem de #1 a #15. A preparação e a revisão dos rascunhos podem ocorrer em paralelo.
 
-As metas são propostas internas que deixam a consolidação após o prazo da Global Solution; cada integrante pode antecipar a pesquisa. Nenhuma dessas datas altera o prazo oficial da atividade.
+1. Definir o recorte (#1), pesquisar equipamentos e manutenção (#2 e #3) e assentar o contrato do cadastro e do histórico (#4).
+2. Propor o índice de saúde (#5) com as entradas do conjunto sintético preparado em #6. Conferir as classificações (#7) e a série histórica (#8) sobre essas mesmas entradas.
+3. Integrar o diagrama (#9) e a proposta de painel (#10). Cruzar suas interfaces com a política de priorização (#11), preparada em paralelo.
+4. Conferir fontes e coerência (#12) e revisar a proposta de ponta a ponta sobre os arquivos integrados (#13).
+5. Consolidar a pesquisa no README (#14) a partir dos resultados revisados, incluindo a síntese do plano da Sprint 2 já preparado. Integrar o plano detalhado e verificar README, imagem, TXT e pendências acadêmicas (#15).
 
-## Requisito → issue → evidência planejada
+## Matriz dos nove itens do README
 
-| Requisito | Issues | Evidência a produzir |
-|---|---|---|
-| Nome, equipe e RMs | #1, #14, #15 | README e conferência da atividade |
-| Contexto e Frente 1 | #2, #3 | Pesquisa de equipamentos e manutenção |
-| Dados e Frente 2 | #4, #5, #6, #7 | Dicionário, registros simulados, índice e regras |
-| Arquitetura e Frente 3 | #7, #8, #9, #11 | Diagrama em imagem, tendências e priorização |
-| Painel e papel computacional/IA | #10 | Proposta de funcionalidades/visualizações |
-| Fontes e análise própria | #12, #14 | Referências verificadas e conclusões da equipe |
-| Coerência dos exemplos | #13 | Conferência dos mesmos três ativos |
-| Plano Sprint 02 | #15, #14 | Funcionalidades, sequência e tecnologias no README |
-| TXT e confirmação de envio | #15 | URL correta e status do portal |
+| Item exigido | Issues | Evidência a conferir no README e nos arquivos de apoio |
+| --- | --- | --- |
+| 1. Nome e RMs | #1, #14, #15 | Equipe CMA e cinco nomes/RMs. A composição da atividade é conferida separadamente no FIAP ON. |
+| 2. Problema e contexto | #2, #3, #14 | Problema da informação dispersa, efeitos da indisponibilidade e papel do CMA na manutenção. |
+| 3. Três frentes e aprofundamentos | #1–#11, #14 | Frente 1 com A (CFTV, PMV e SAT). Frente 2 com A/C (registros e índice). Frente 3 com A/B/C (regras, tendência e arquitetura). Cada frente aborda também os seus temas gerais. |
+| 4. Dados e indicadores | #4, #5, #6, #8 | Campos e unidades, janela, qualidade, entradas sintéticas, três índices reproduzíveis e série temporal do PMV. |
+| 5. Diagrama do CMA | #9, #14 | SVG incorporado no README, PNG e fonte editável. Fluxo de entrada à recomendação e revisão humana. |
+| 6. Diagnóstico, classificação e priorização | #7, #11 | Limiares e fronteiras, precedência de falha comprovada, caso com lacuna e ações justificadas. |
+| 7. Painel operacional | #10, #14 | Série temporal, comparação de índices, localização fictícia, filtros e detalhe da recomendação. |
+| 8. Análise computacional e IA | #4, #7, #8, #10 | Busca, ordenação, processamento por funções e regras, leitura de tendência e uso assistivo de IA. |
+| 9. Plano da Sprint 02 | #15, #14 | Funcionalidades, dependências, sequência, tecnologias justificadas e critérios de aceite. |
+
+As referências técnicas são reunidas ao final do README em #14 e verificadas em #12. A conferência de ponta a ponta em #13 acompanha os mesmos ativos do cadastro ao painel, com entradas, regras e resultado esperado. O [TXT e as etapas acadêmicas](checklist_entrega.md) são conferidos em #15.
 
 ## Revisão e integração
 
-Cada issue delimita arquivos e revisor. Gabriel integra o README; os demais entregam seções separadas. Davi confere dados e rastreabilidade; Eduardo confere contas e prioridades; Lorenzo confere diagnóstico e fontes; Guilherme reúne arquitetura/plano e verifica o pacote. Cada autor precisa de outro integrante para revisar sua própria parte.
+| Entrega | Revisão prevista nas issues |
+| --- | --- |
+| #1 Escopo | Gabriel e responsáveis pelas frentes |
+| #2 Equipamentos e #7 Diagnóstico | Davi e Eduardo |
+| #3 Manutenção e #13 Conferência | Lorenzo |
+| #4 Dados e #10 Painel | Eduardo e Guilherme |
+| #5 Índice e #6 Cenários | Davi e Lorenzo em #5, Eduardo e Lorenzo em #6 |
+| #8 Tendências | Gabriel e Davi |
+| #9 Arquitetura | Davi e Lorenzo |
+| #11 Priorização | Lorenzo e Davi |
+| #12 Fontes, #14 README e #15 Pacote | Gabriel e autores envolvidos em #12, Lorenzo e Davi em #14, Gabriel e Davi em #15 |
 
-Dependências de #13/#14 referem-se a um README preliminar: a revisão alimenta a versão final. As primeiras seções podem ser integradas antes de todas as pesquisas terminarem. Não registrar conclusão, leitura de fonte ou aceite de colega sem evidência.
+Gabriel consolida o README. Os autores registram versões conferidas, achados e correções na própria revisão. Guilherme confere o pacote publicado após a consolidação. As atribuições na tabela indicam quem deve participar da revisão.
